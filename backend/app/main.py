@@ -1,4 +1,5 @@
 """FastAPI entrypoint. Serves the API only; Next.js is a separate process."""
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,11 +9,14 @@ from . import admin_bootstrap, geoip
 from .api import admin, auth, download, earnings, files, public
 from .config import settings
 from .db import close, pool
+from .migrate import migrate
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await pool()
+    db = await pool()
+    async with db.acquire() as conn:
+        await migrate(conn)
     await admin_bootstrap.ensure_admin_account()
     yield
     await geoip.close()
