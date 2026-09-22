@@ -9,7 +9,7 @@ someone else's Telegram identity from their own browser.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -32,10 +32,11 @@ MAX_CODE_ATTEMPTS = 5
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # --- signup ------------------------------------------------------------------
+
 
 class SignupStart(BaseModel):
     deep_link: str
@@ -50,7 +51,8 @@ async def signup_start(request: Request) -> SignupStart:
     db = await pool()
     await db.execute(
         "INSERT INTO signup_sessions (nonce, expires_at) VALUES ($1, $2)",
-        nonce, _now() + SIGNUP_TTL,
+        nonce,
+        _now() + SIGNUP_TTL,
     )
     return SignupStart(
         deep_link=f"https://t.me/{settings.upload_bot_username}?start={nonce}",
@@ -111,9 +113,7 @@ async def signup_code(nonce: str, body: CodeSubmit) -> SignupStatus:
             left = MAX_CODE_ATTEMPTS - (row["attempts"] + 1)
             raise HTTPException(400, f"Wrong code. {left} attempts left.")
 
-        await conn.execute(
-            "UPDATE signup_sessions SET state = 'verified' WHERE nonce = $1", nonce
-        )
+        await conn.execute("UPDATE signup_sessions SET state = 'verified' WHERE nonce = $1", nonce)
         handle = row["tg_username"] or f"u{row['telegram_id']}"
 
     return SignupStatus(state="verified", handle=handle)
@@ -151,15 +151,18 @@ async def signup_password(nonce: str, body: PasswordSubmit, response: Response) 
             """INSERT INTO users (telegram_id, telegram_username, handle, password_hash,
                                   tos_accepted_at)
                VALUES ($1, $2, $3, $4, now()) RETURNING id""",
-            row["telegram_id"], row["tg_username"], handle, hash_password(body.password),
+            row["telegram_id"],
+            row["tg_username"],
+            handle,
+            hash_password(body.password),
         )
-        await conn.execute(
-            "UPDATE signup_sessions SET state = 'consumed' WHERE nonce = $1", nonce
-        )
+        await conn.execute("UPDATE signup_sessions SET state = 'consumed' WHERE nonce = $1", nonce)
         token = new_nonce()
         await conn.execute(
             "INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, $3)",
-            token, user_id, _now() + timedelta(days=settings.session_ttl_days),
+            token,
+            user_id,
+            _now() + timedelta(days=settings.session_ttl_days),
         )
 
     _set_cookie(response, token)
@@ -167,6 +170,7 @@ async def signup_password(nonce: str, body: PasswordSubmit, response: Response) 
 
 
 # --- login -------------------------------------------------------------------
+
 
 class Login(BaseModel):
     handle: str
@@ -192,7 +196,9 @@ async def login(body: Login, request: Request, response: Response) -> dict:
     token = new_nonce()
     await db.execute(
         "INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, $3)",
-        token, row["id"], _now() + timedelta(days=settings.session_ttl_days),
+        token,
+        row["id"],
+        _now() + timedelta(days=settings.session_ttl_days),
     )
     _set_cookie(response, token)
     return {"handle": row["handle"]}
@@ -209,8 +215,10 @@ async def logout(response: Response, sluice_session: str | None = Cookie(None)) 
 
 def _set_cookie(response: Response, token: str) -> None:
     response.set_cookie(
-        "sluice_session", token,
-        httponly=True, samesite="lax",
+        "sluice_session",
+        token,
+        httponly=True,
+        samesite="lax",
         secure=settings.site_url.startswith("https"),
         max_age=settings.session_ttl_days * 86400,
         path="/",
@@ -218,6 +226,7 @@ def _set_cookie(response: Response, token: str) -> None:
 
 
 # --- dependency --------------------------------------------------------------
+
 
 async def current_user(sluice_session: str | None = Cookie(None)) -> dict:
     if not sluice_session:

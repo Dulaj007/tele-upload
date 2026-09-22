@@ -1,4 +1,5 @@
 """Environment-driven configuration. Nothing here has a usable default."""
+
 from decimal import Decimal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,7 +26,7 @@ class Settings(BaseSettings):
     required_group_url: str = ""
 
     site_url: str = "http://localhost:3000"
-    secret_key: str = "change-me-to-32-random-bytes"
+    secret_key: str = "change-me-to-32-random-bytes"  # noqa: S105
 
     gate_steps: int = 3
     gate_step_seconds: int = 10

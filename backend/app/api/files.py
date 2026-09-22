@@ -1,4 +1,5 @@
 """Dashboard file listing. Read-only: uploads happen in the bot, by design."""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -43,8 +44,11 @@ async def list_files(user: dict = Depends(current_user)) -> FileList:
         total=len(rows),
         files=[
             FileRow(
-                slug=r["slug"], name=r["original_name"], stored_name=r["stored_name"],
-                size_bytes=r["size_bytes"], kind=r["kind"],
+                slug=r["slug"],
+                name=r["original_name"],
+                stored_name=r["stored_name"],
+                size_bytes=r["size_bytes"],
+                kind=r["kind"],
                 download_count=r["download_count"],
                 created_at=r["created_at"].isoformat(),
                 share_url=f"{settings.site_url}/d/{r['slug']}",
@@ -60,7 +64,8 @@ async def delete_file(slug: str, user: dict = Depends(current_user)) -> dict:
     db = await pool()
     updated = await db.execute(
         "UPDATE files SET deleted_at = now() WHERE slug = $1 AND owner_id = $2 AND deleted_at IS NULL",
-        slug, user["id"],
+        slug,
+        user["id"],
     )
     if updated.endswith("0"):
         raise HTTPException(404, "No such file.")

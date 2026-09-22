@@ -5,21 +5,51 @@ tripping is enough to flag a download as non-payable. This is intentionally
 the same honest, imperfect posture as the rest of this security model:
 it raises the cost of farming CPM, it does not claim to eliminate it.
 """
+
 from __future__ import annotations
 
 from .rate_limits import hit_count
 
 HOSTING_KEYWORDS = (
-    "amazon", "aws", "google cloud", "google llc", "microsoft azure",
-    "digitalocean", "linode", "akamai", "ovh", "hetzner", "vultr",
-    "oracle cloud", "alibaba", "tencent", "hosting", "datacenter",
-    "data center", "colocation", "vpn", "proxy", "cloudflare warp",
+    "amazon",
+    "aws",
+    "google cloud",
+    "google llc",
+    "microsoft azure",
+    "digitalocean",
+    "linode",
+    "akamai",
+    "ovh",
+    "hetzner",
+    "vultr",
+    "oracle cloud",
+    "alibaba",
+    "tencent",
+    "hosting",
+    "datacenter",
+    "data center",
+    "colocation",
+    "vpn",
+    "proxy",
+    "cloudflare warp",
 )
 
 BOT_UA_KEYWORDS = (
-    "bot", "spider", "crawler", "curl", "wget", "python-requests",
-    "python-urllib", "go-http-client", "java/", "libwww", "scrapy",
-    "headlesschrome", "phantomjs", "httpclient", "okhttp",
+    "bot",
+    "spider",
+    "crawler",
+    "curl",
+    "wget",
+    "python-requests",
+    "python-urllib",
+    "go-http-client",
+    "java/",
+    "libwww",
+    "scrapy",
+    "headlesschrome",
+    "phantomjs",
+    "httpclient",
+    "okhttp",
 )
 
 

@@ -11,9 +11,10 @@ The URL that reveals the admin login page is a frontend-only secret
 security -- these routes are protected by real credentials and a real
 session, the hidden URL is just about not being indexed or stumbled on.
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
@@ -28,7 +29,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _tg_link(message_id: int) -> str:
@@ -53,6 +54,7 @@ async def current_admin(sluice_admin_session: str | None = Cookie(None)) -> dict
 
 # --- auth ----------------------------------------------------------------
 
+
 class AdminLogin(BaseModel):
     username: str
     password: str
@@ -76,11 +78,15 @@ async def admin_login(body: AdminLogin, request: Request, response: Response) ->
     token = new_nonce()
     await db.execute(
         "INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES ($1, $2, $3)",
-        token, row["id"], _now() + timedelta(hours=settings.admin_session_ttl_hours),
+        token,
+        row["id"],
+        _now() + timedelta(hours=settings.admin_session_ttl_hours),
     )
     response.set_cookie(
-        "sluice_admin_session", token,
-        httponly=True, samesite="lax",
+        "sluice_admin_session",
+        token,
+        httponly=True,
+        samesite="lax",
         secure=settings.site_url.startswith("https"),
         max_age=settings.admin_session_ttl_hours * 3600,
         path="/",
@@ -103,6 +109,7 @@ async def admin_me(admin: dict = Depends(current_admin)) -> dict:
 
 
 # --- overview --------------------------------------------------------------
+
 
 class Overview(BaseModel):
     users: int
@@ -134,6 +141,7 @@ async def overview(admin: dict = Depends(current_admin)) -> Overview:
 
 # --- payout methods ------------------------------------------------------------
 
+
 class PayoutMethodTypeOut(BaseModel):
     id: int
     name: str
@@ -147,15 +155,21 @@ class PayoutMethodTypeOut(BaseModel):
 
 def _method_type_out(row) -> PayoutMethodTypeOut:
     return PayoutMethodTypeOut(
-        id=row["id"], name=row["name"], identifier_label=row["identifier_label"],
-        fee_flat_usd=row["fee_flat_usd"], fee_percent=row["fee_percent"],
-        min_payout_usd=row["min_payout_usd"], is_active=row["is_active"],
+        id=row["id"],
+        name=row["name"],
+        identifier_label=row["identifier_label"],
+        fee_flat_usd=row["fee_flat_usd"],
+        fee_percent=row["fee_percent"],
+        min_payout_usd=row["min_payout_usd"],
+        is_active=row["is_active"],
         created_at=row["created_at"].isoformat(),
     )
 
 
 @router.get("/payout-methods", response_model=list[PayoutMethodTypeOut])
-async def list_payout_method_types(admin: dict = Depends(current_admin)) -> list[PayoutMethodTypeOut]:
+async def list_payout_method_types(
+    admin: dict = Depends(current_admin),
+) -> list[PayoutMethodTypeOut]:
     db = await pool()
     rows = await db.fetch("SELECT * FROM payout_method_types ORDER BY is_active DESC, name")
     return [_method_type_out(r) for r in rows]
@@ -188,8 +202,12 @@ async def create_payout_method_type(
         """INSERT INTO payout_method_types
                (name, identifier_label, fee_flat_usd, fee_percent, min_payout_usd, is_active)
            VALUES ($1,$2,$3,$4,$5,$6) RETURNING *""",
-        body.name, body.identifier_label, body.fee_flat_usd, body.fee_percent,
-        body.min_payout_usd, body.is_active,
+        body.name,
+        body.identifier_label,
+        body.fee_flat_usd,
+        body.fee_percent,
+        body.min_payout_usd,
+        body.is_active,
     )
     return _method_type_out(row)
 
@@ -220,7 +238,8 @@ async def update_payout_method_type(
     if body.name is not None and body.name.lower() != current["name"].lower():
         existing = await db.fetchval(
             "SELECT id FROM payout_method_types WHERE lower(name) = lower($1) AND id != $2",
-            body.name, method_type_id,
+            body.name,
+            method_type_id,
         )
         if existing is not None:
             raise HTTPException(409, "A payout method with that name already exists.")
@@ -235,13 +254,19 @@ async def update_payout_method_type(
                is_active = COALESCE($7, is_active),
                updated_at = now()
            WHERE id = $1 RETURNING *""",
-        method_type_id, body.name, body.identifier_label, body.fee_flat_usd,
-        body.fee_percent, body.min_payout_usd, body.is_active,
+        method_type_id,
+        body.name,
+        body.identifier_label,
+        body.fee_flat_usd,
+        body.fee_percent,
+        body.min_payout_usd,
+        body.is_active,
     )
     return _method_type_out(row)
 
 
 # --- users -------------------------------------------------------------------
+
 
 class AdminUserRow(BaseModel):
     id: int
@@ -278,19 +303,27 @@ async def list_users(
            WHERE ($1 = '' OR u.handle ILIKE $2 OR u.telegram_username ILIKE $2)
            ORDER BY u.created_at DESC
            LIMIT $3 OFFSET $4""",
-        q, like, limit, offset,
+        q,
+        like,
+        limit,
+        offset,
     )
     total = await db.fetchval(
         "SELECT COUNT(*) FROM users WHERE ($1 = '' OR handle ILIKE $2 OR telegram_username ILIKE $2)",
-        q, like,
+        q,
+        like,
     )
     return AdminUserList(
         total=total,
         rows=[
             AdminUserRow(
-                id=r["id"], handle=r["handle"], telegram_id=r["telegram_id"],
-                telegram_username=r["telegram_username"], status=r["status"],
-                file_count=r["file_count"], lifetime_earned_usd=r["lifetime_earned_usd"],
+                id=r["id"],
+                handle=r["handle"],
+                telegram_id=r["telegram_id"],
+                telegram_username=r["telegram_username"],
+                status=r["status"],
+                file_count=r["file_count"],
+                lifetime_earned_usd=r["lifetime_earned_usd"],
                 created_at=r["created_at"].isoformat(),
             )
             for r in rows
@@ -364,20 +397,27 @@ async def user_detail(user_id: int, admin: dict = Depends(current_admin)) -> Adm
     )
 
     return AdminUserDetail(
-        id=user["id"], handle=user["handle"], telegram_id=user["telegram_id"],
-        telegram_username=user["telegram_username"], status=user["status"],
+        id=user["id"],
+        handle=user["handle"],
+        telegram_id=user["telegram_id"],
+        telegram_username=user["telegram_username"],
+        status=user["status"],
         created_at=user["created_at"].isoformat(),
         files=[
             AdminFileRow(
-                id=f["id"], slug=f["slug"], original_name=f["original_name"],
-                size_bytes=f["size_bytes"], download_count=f["download_count"],
+                id=f["id"],
+                slug=f["slug"],
+                original_name=f["original_name"],
+                size_bytes=f["size_bytes"],
+                download_count=f["download_count"],
                 deleted_at=f["deleted_at"].isoformat() if f["deleted_at"] else None,
                 created_at=f["created_at"].isoformat(),
                 telegram_link=_tg_link(f["channel_message_id"]),
             )
             for f in files
         ],
-        available_usd=earnings["available_usd"], held_usd=earnings["held_usd"],
+        available_usd=earnings["available_usd"],
+        held_usd=earnings["held_usd"],
         lifetime_usd=earnings["lifetime_usd"],
         countries=[
             CountryBreakdown(
@@ -417,6 +457,7 @@ async def unsuspend_user(user_id: int, admin: dict = Depends(current_admin)) -> 
 
 # --- files -------------------------------------------------------------------
 
+
 class AdminFileListRow(BaseModel):
     id: int
     slug: str
@@ -447,19 +488,26 @@ async def list_files(
            FROM files f JOIN users u ON u.id = f.owner_id
            WHERE ($1 = '' OR f.original_name ILIKE $2 OR u.handle ILIKE $2)
            ORDER BY f.created_at DESC LIMIT $3 OFFSET $4""",
-        q, like, limit, offset,
+        q,
+        like,
+        limit,
+        offset,
     )
     total = await db.fetchval(
         """SELECT COUNT(*) FROM files f JOIN users u ON u.id = f.owner_id
            WHERE ($1 = '' OR f.original_name ILIKE $2 OR u.handle ILIKE $2)""",
-        q, like,
+        q,
+        like,
     )
     return AdminFileList(
         total=total,
         rows=[
             AdminFileListRow(
-                id=r["id"], slug=r["slug"], original_name=r["original_name"],
-                owner_handle=r["owner_handle"], size_bytes=r["size_bytes"],
+                id=r["id"],
+                slug=r["slug"],
+                original_name=r["original_name"],
+                owner_handle=r["owner_handle"],
+                size_bytes=r["size_bytes"],
                 download_count=r["download_count"],
                 deleted_at=r["deleted_at"].isoformat() if r["deleted_at"] else None,
                 created_at=r["created_at"].isoformat(),
@@ -483,6 +531,7 @@ async def admin_delete_file(slug: str, admin: dict = Depends(current_admin)) -> 
 
 # --- contact messages --------------------------------------------------------
 
+
 class ContactRow(BaseModel):
     id: int
     name: str
@@ -493,13 +542,20 @@ class ContactRow(BaseModel):
 
 
 @router.get("/contact-messages", response_model=list[ContactRow])
-async def list_contact(open_only: bool = False, admin: dict = Depends(current_admin)) -> list[ContactRow]:
+async def list_contact(
+    open_only: bool = False, admin: dict = Depends(current_admin)
+) -> list[ContactRow]:
     db = await pool()
     where = "WHERE resolved_at IS NULL" if open_only else ""
-    rows = await db.fetch(f"SELECT * FROM contact_messages {where} ORDER BY created_at DESC LIMIT 200")
+    rows = await db.fetch(
+        f"SELECT * FROM contact_messages {where} ORDER BY created_at DESC LIMIT 200"
+    )
     return [
         ContactRow(
-            id=r["id"], name=r["name"], email=r["email"], message=r["message"],
+            id=r["id"],
+            name=r["name"],
+            email=r["email"],
+            message=r["message"],
             created_at=r["created_at"].isoformat(),
             resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
         )
@@ -511,7 +567,8 @@ async def list_contact(open_only: bool = False, admin: dict = Depends(current_ad
 async def resolve_contact(msg_id: int, admin: dict = Depends(current_admin)) -> dict:
     db = await pool()
     updated = await db.execute(
-        "UPDATE contact_messages SET resolved_at = now() WHERE id = $1 AND resolved_at IS NULL", msg_id
+        "UPDATE contact_messages SET resolved_at = now() WHERE id = $1 AND resolved_at IS NULL",
+        msg_id,
     )
     if updated.endswith("0"):
         raise HTTPException(404, "No such message.")
@@ -519,6 +576,7 @@ async def resolve_contact(msg_id: int, admin: dict = Depends(current_admin)) -> 
 
 
 # --- file reports --------------------------------------------------------------
+
 
 class ReportRow(BaseModel):
     id: int
@@ -533,7 +591,9 @@ class ReportRow(BaseModel):
 
 
 @router.get("/file-reports", response_model=list[ReportRow])
-async def list_reports(open_only: bool = False, admin: dict = Depends(current_admin)) -> list[ReportRow]:
+async def list_reports(
+    open_only: bool = False, admin: dict = Depends(current_admin)
+) -> list[ReportRow]:
     db = await pool()
     where = "WHERE r.resolved_at IS NULL" if open_only else ""
     rows = await db.fetch(
@@ -547,8 +607,13 @@ async def list_reports(open_only: bool = False, admin: dict = Depends(current_ad
     )
     return [
         ReportRow(
-            id=r["id"], file_id=r["file_id"], file_name=r["file_name"], owner_handle=r["owner_handle"],
-            reason=r["reason"], message=r["message"], created_at=r["created_at"].isoformat(),
+            id=r["id"],
+            file_id=r["file_id"],
+            file_name=r["file_name"],
+            owner_handle=r["owner_handle"],
+            reason=r["reason"],
+            message=r["message"],
+            created_at=r["created_at"].isoformat(),
             resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
             resolution=r["resolution"],
         )
@@ -574,7 +639,8 @@ async def resolve_report(
             raise HTTPException(404, "No such open report.")
         await conn.execute(
             "UPDATE file_reports SET resolved_at = now(), resolution = $2 WHERE id = $1",
-            report_id, body.resolution,
+            report_id,
+            body.resolution,
         )
         if body.delete_file:
             await conn.execute(
