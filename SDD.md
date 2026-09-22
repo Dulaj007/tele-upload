@@ -77,7 +77,7 @@ leaks them leaks the entire library.
 
 ## 3. Data model
 
-Postgres. Full DDL lives in `backend/sql/schema.sql`; this is the intent behind it.
+Postgres. Full DDL lives in `backend/migrations/`; this is the intent behind it.
 
 ### `users`
 Identity is the Telegram numeric ID, which never changes. `handle` is derived
