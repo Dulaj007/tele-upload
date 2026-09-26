@@ -15,6 +15,7 @@ from decimal import Decimal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from ..client import client_key
 from ..db import pool
 from ..rate_limits import rate_limit
 
@@ -74,7 +75,7 @@ class ContactIn(BaseModel):
 
 @router.post("/contact")
 async def submit_contact(body: ContactIn, request: Request) -> dict:
-    await rate_limit(f"rl:contact:{request.client.host}", 5, 3600)
+    await rate_limit(f"rl:contact:{client_key(request)}", 5, 3600)
     if not EMAIL_RE.match(body.email):
         raise HTTPException(400, "That doesn't look like a valid email address.")
 
@@ -98,7 +99,7 @@ class ReportIn(BaseModel):
 
 @router.post("/files/{slug}/report")
 async def report_file(slug: str, body: ReportIn, request: Request) -> dict:
-    await rate_limit(f"rl:report:{request.client.host}", 5, 3600)
+    await rate_limit(f"rl:report:{client_key(request)}", 5, 3600)
 
     db = await pool()
     file_id = await db.fetchval("SELECT id FROM files WHERE slug = $1 AND deleted_at IS NULL", slug)
