@@ -32,7 +32,8 @@ from telegram.ext import (
 
 from ..config import settings
 from ..db import pool
-from ..security import hash_code, new_signup_code, new_slug
+from ..handles import free_handle
+from ..security import hash_code, hash_token, new_nonce, new_signup_code, new_slug
 
 log = logging.getLogger("uploadbot")
 
@@ -107,12 +108,34 @@ async def _link_signup(update, context, nonce: str, db) -> None:
         hash_code(code),
         nonce,
     )
-    handle = tg.username or f"u{tg.id}"
+    handle = await free_handle(db, tg.username, tg.id)
     await update.message.reply_text(
         f"Your Tele Upload handle will be <b>{handle}</b>. It cannot be changed later.\n\n"
         f"Verification code: <code>{code}</code>\n\n"
-        f"Type it into the tab you left open. It expires in 15 minutes.",
+        "Type it into the tab you left open. It expires in 15 minutes.\n\n"
+        "If somebody sent you here and asks for this code, do not give it to them.",
         parse_mode="HTML",
+    )
+
+
+async def password(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """The way back in after a forgotten password. The link works once."""
+    db = await pool()
+    user = await _require_ready(update, db)
+    if user is None:
+        return
+    token = new_nonce()
+    await db.execute("DELETE FROM password_links WHERE user_id = $1", user["id"])
+    await db.execute(
+        "INSERT INTO password_links (token_hash, user_id, expires_at) VALUES ($1, $2, $3)",
+        hash_token(token),
+        user["id"],
+        _now() + timedelta(minutes=15),
+    )
+    await update.message.reply_text(
+        f"Set a new password for {user['handle']} here:\n{settings.site_url}/reset/{token}\n\n"
+        "The link works once and for 15 minutes. Do not pass it on.",
+        disable_web_page_preview=True,
     )
 
 
@@ -241,6 +264,11 @@ async def _require_ready(update: Update, db) -> dict | None:
             f"Create your login first at {settings.site_url}/signup."
         )
         return None
+    if user["status"] != "active":
+        await update.effective_message.reply_text(
+            f"This account is suspended. Questions: {settings.site_url}/contact"
+        )
+        return None
     if user["tos_accepted_at"] is None:
         await _show_terms(update)
         return None
@@ -351,6 +379,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 def build() -> Application:
     app = Application.builder().token(settings.upload_bot_token).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("password", password))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(
         MessageHandler(
