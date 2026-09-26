@@ -15,6 +15,7 @@ The countdown the user sees is decoration. This is the gate.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -24,7 +25,7 @@ import time
 from dataclasses import dataclass
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import Argon2Error, InvalidHashError
 
 from .config import settings
 
@@ -36,16 +37,28 @@ SLUG_ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 # --- passwords ---------------------------------------------------------------
 
 
-def hash_password(raw: str) -> str:
-    return _hasher.hash(raw)
+MIN_PASSWORD = 10
+MAX_PASSWORD = 200
+
+# Compared against when there is no such account, so that both answers take as long.
+_NOBODY = _hasher.hash(secrets.token_urlsafe(16))
 
 
-def verify_password(raw: str, stored: str) -> bool:
+async def hash_password(raw: str) -> str:
+    """Argon2 is slow on purpose. In a thread, or nobody else gets an answer meanwhile."""
+    return await asyncio.to_thread(_hasher.hash, raw)
+
+
+def _verify(raw: str, stored: str) -> bool:
     try:
-        _hasher.verify(stored, raw)
-        return True
-    except (VerifyMismatchError, Exception):
+        return _hasher.verify(stored, raw)
+    except (Argon2Error, InvalidHashError):
         return False
+
+
+async def verify_password(raw: str, stored: str | None) -> bool:
+    matches = await asyncio.to_thread(_verify, raw, stored or _NOBODY)
+    return matches and stored is not None
 
 
 # --- identifiers -------------------------------------------------------------
@@ -60,6 +73,13 @@ def new_nonce() -> str:
     return secrets.token_urlsafe(16)
 
 
+def hash_token(token: str) -> str:
+    """Sessions and password links are stored like this, so that a copy of the
+    database does not let anybody in. The tokens are long and random, which is
+    why a plain hash is enough."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def new_signup_code() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
@@ -67,6 +87,10 @@ def new_signup_code() -> str:
 def hash_code(code: str) -> str:
     """Signup codes are hashed like any other credential."""
     return hashlib.sha256(f"{settings.secret_key}:{code}".encode()).hexdigest()
+
+
+def same_code(code: str, stored: str) -> bool:
+    return hmac.compare_digest(hash_code(code), stored)
 
 
 def hash_visitor(raw: str) -> str:
