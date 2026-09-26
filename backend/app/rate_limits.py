@@ -38,6 +38,13 @@ async def hit_count(key: str, window_seconds: int) -> int:
     return row["count"]
 
 
+async def forgive(key: str) -> None:
+    """Takes one hit back. A limit on failures counts first and forgives a success,
+    so that many attempts at the same moment cannot slip through together."""
+    db = await pool()
+    await db.execute("UPDATE rate_limits SET count = count - 1 WHERE key = $1 AND count > 0", key)
+
+
 async def rate_limit(key: str, limit: int, window: int) -> None:
     """Raises 429 once `key` has been hit more than `limit` times inside
     `window` seconds."""
