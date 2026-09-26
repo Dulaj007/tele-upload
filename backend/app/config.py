@@ -1,12 +1,18 @@
 """Environment-driven configuration. Nothing here has a usable default."""
 
+import ipaddress
 from decimal import Decimal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # The file sits at the top of the repository, most commands run in backend/.
+    # A refused value is not repeated in the error, it may be a secret.
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"), extra="ignore", hide_input_in_errors=True
+    )
 
     # One database, on purpose -- no Redis. Rate limits and gate nonces live
     # in Postgres too; see rate_limits.py and the gate_nonces table.
@@ -26,7 +32,12 @@ class Settings(BaseSettings):
     required_group_url: str = ""
 
     site_url: str = "http://localhost:3000"
-    secret_key: str = "change-me-to-32-random-bytes"  # noqa: S105
+    # Signs the gate tokens. Whoever knows it can skip the gate, so there is no default.
+    secret_key: str = ""
+
+    # Addresses or networks of proxies in front of the API, separated by commas.
+    # Only for those the X-Forwarded-For header is believed; see client.py.
+    trusted_proxies: str = ""
 
     gate_steps: int = 3
     gate_step_seconds: int = 10
@@ -61,6 +72,23 @@ class Settings(BaseSettings):
     admin_username: str = ""
     admin_password: str = ""
     admin_session_ttl_hours: int = 12
+
+    @field_validator("secret_key")
+    @classmethod
+    def _secret_is_long_enough(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError(
+                "SECRET_KEY needs at least 32 characters. Create one with: "
+                'python -c "import secrets; print(secrets.token_urlsafe(32))"'
+            )
+        return value
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _proxies_are_networks(cls, value: str) -> str:
+        for part in filter(None, map(str.strip, value.split(","))):
+            ipaddress.ip_network(part, strict=False)
+        return value
 
 
 settings = Settings()
