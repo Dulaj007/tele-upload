@@ -1,4 +1,4 @@
-"""Dashboard file listing. Read-only: uploads happen in the bot, by design."""
+"""The files of the signed-in user. Uploads happen in the bot, by design."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from ..config import settings
 from ..db import pool
+from ..library import delete_file, restore_file
 from .auth import current_user
 
 router = APIRouter(prefix="/files", tags=["files"])
@@ -58,17 +59,28 @@ async def list_files(user: dict = Depends(current_user)) -> FileList:
     )
 
 
-@router.delete("/{slug}")
-async def delete_file(slug: str, user: dict = Depends(current_user)) -> dict:
-    """Soft delete. The channel message stays; old links start 404ing honestly."""
-    db = await pool()
-    updated = await db.execute(
-        "UPDATE files SET deleted_at = now() WHERE slug = $1 AND owner_id = $2 AND deleted_at IS NULL",
-        slug,
-        user["id"],
+async def _own_file(db, slug: str, user: dict) -> int:
+    file_id = await db.fetchval(
+        "SELECT id FROM files WHERE slug = $1 AND owner_id = $2", slug, user["id"]
     )
-    if updated.endswith("0"):
+    if file_id is None:
         raise HTTPException(404, "No such file.")
+    return file_id
+
+
+@router.delete("/{slug}")
+async def delete(slug: str, user: dict = Depends(current_user)) -> dict:
+    db = await pool()
+    if not await delete_file(db, await _own_file(db, slug, user)):
+        raise HTTPException(404, "No such file.")
+    return {"ok": True}
+
+
+@router.post("/{slug}/restore")
+async def restore(slug: str, user: dict = Depends(current_user)) -> dict:
+    db = await pool()
+    if problem := await restore_file(db, await _own_file(db, slug, user)):
+        raise HTTPException(409, problem)
     return {"ok": True}
 
 

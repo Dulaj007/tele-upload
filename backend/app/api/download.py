@@ -62,7 +62,8 @@ async def _load_file(slug: str) -> dict:
     row = await db.fetchrow(
         """SELECT f.id, f.slug, f.original_name, f.size_bytes, f.kind, u.handle
            FROM files f JOIN users u ON u.id = f.owner_id
-           WHERE f.slug = $1 AND f.deleted_at IS NULL AND u.status = 'active'""",
+           WHERE f.slug = $1 AND f.deleted_at IS NULL AND f.lost_at IS NULL
+             AND u.status = 'active'""",
         slug,
     )
     if row is None:

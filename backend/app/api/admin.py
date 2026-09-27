@@ -24,6 +24,7 @@ from ..admin_bootstrap import MIN_ADMIN_PASSWORD, set_admin_password
 from ..client import client_key
 from ..config import settings
 from ..db import pool
+from ..library import delete_file, restore_file
 from ..rate_limits import forgive, rate_limit
 from ..security import MAX_PASSWORD, hash_token, new_nonce, verify_password
 
@@ -549,11 +550,20 @@ async def list_files(
 @router.post("/files/{slug}/delete")
 async def admin_delete_file(slug: str, admin: dict = Depends(current_admin)) -> dict:
     db = await pool()
-    updated = await db.execute(
-        "UPDATE files SET deleted_at = now() WHERE slug = $1 AND deleted_at IS NULL", slug
-    )
-    if updated.endswith("0"):
+    file_id = await db.fetchval("SELECT id FROM files WHERE slug = $1", slug)
+    if file_id is None or not await delete_file(db, file_id):
         raise HTTPException(404, "No such file.")
+    return {"ok": True}
+
+
+@router.post("/files/{slug}/restore")
+async def admin_restore_file(slug: str, admin: dict = Depends(current_admin)) -> dict:
+    db = await pool()
+    file_id = await db.fetchval("SELECT id FROM files WHERE slug = $1", slug)
+    if file_id is None:
+        raise HTTPException(404, "No such file.")
+    if problem := await restore_file(db, file_id):
+        raise HTTPException(409, problem)
     return {"ok": True}
 
 
@@ -671,8 +681,5 @@ async def resolve_report(
             body.resolution,
         )
         if body.delete_file:
-            await conn.execute(
-                "UPDATE files SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL",
-                report["file_id"],
-            )
+            await delete_file(conn, report["file_id"])
     return {"ok": True}
