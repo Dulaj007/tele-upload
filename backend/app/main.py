@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import admin_bootstrap, geoip
-from .api import admin, auth, download, earnings, files, public
+from .api import admin, admin_money, auth, download, earnings, files, public
 from .config import settings
 from .db import close, pool
 from .migrate import migrate
@@ -39,6 +39,7 @@ app.include_router(download.router)
 app.include_router(earnings.router)
 app.include_router(public.router)
 app.include_router(admin.router)
+app.include_router(admin_money.router)
 
 
 @app.get("/healthz")
