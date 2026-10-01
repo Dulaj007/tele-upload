@@ -16,7 +16,7 @@ Full design rationale is in [SDD.md](./SDD.md).
 
 | Part | Tech |
 |---|---|
-| Frontend | Next.js 14 (App Router), TypeScript, Tailwind |
+| Frontend | Next.js 16 (App Router), TypeScript |
 | API | FastAPI, asyncpg |
 | Bots | python-telegram-bot 21, long polling |
 | Storage index | Postgres (single database — no Redis) |
