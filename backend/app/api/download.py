@@ -57,7 +57,7 @@ async def _burn_nonce(nonce: str) -> None:
         raise HTTPException(400, "This step was already used. Start the download again.")
 
 
-async def _load_file(slug: str) -> dict:
+async def load_file(slug: str) -> dict:
     db = await pool()
     row = await db.fetchrow(
         """SELECT f.id, f.slug, f.original_name, f.size_bytes, f.kind, u.handle
@@ -91,7 +91,7 @@ async def gate_begin(
 ) -> GateState:
     # Generous, because a whole mobile network can share one address.
     await rate_limit(f"rl:gate:{client_key(request)}", 300, 3600)
-    f = await _load_file(slug)
+    f = await load_file(slug)
 
     if sluice_visitor is None:
         response.set_cookie(
@@ -138,7 +138,7 @@ async def gate_advance(slug: str, body: Advance) -> GateState:
         raise HTTPException(400, "This token belongs to a different file.")
 
     await _burn_nonce(payload.nonce)
-    f = await _load_file(slug)
+    f = await load_file(slug)
 
     next_step = body.step + 1
     token, nonce = issue_gate_token(slug, next_step)
@@ -181,7 +181,7 @@ async def gate_unlock(
         raise HTTPException(400, "This token belongs to a different file.")
 
     await _burn_nonce(payload.nonce)
-    f = await _load_file(slug)
+    f = await load_file(slug)
 
     # Everything below is the only chance to see the recipient's IP: Telegram
     # never exposes it to a bot. It rides on delivery_tokens so the delivery

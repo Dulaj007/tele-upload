@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -29,9 +30,10 @@ def application(name: str, token: str, commands: dict[str, str], request: BaseRe
 
     async def started(app: Application) -> None:
         await app.bot.set_my_commands(list(commands.items()))
-        app.create_task(keep_beating(name), name="heartbeat")
+        app.bot_data["heartbeat"] = asyncio.create_task(keep_beating(name))
 
     async def stopped(app: Application) -> None:
+        app.bot_data["heartbeat"].cancel()
         await close()
 
     builder = (
