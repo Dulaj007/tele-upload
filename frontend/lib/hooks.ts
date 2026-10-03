@@ -56,3 +56,19 @@ export function useSecondsLeft(until: number, total: number): number {
   }, [until]);
   return seen.until === until ? seen.left : total;
 }
+
+export type List<T> = { total: number; rows: T[] };
+
+/** One page of a long list. A new search or filter starts at the first page again. */
+export function useList<T>(path: string, filter: Record<string, string | number | boolean> = {}, size = 25) {
+  const key = `${path}?${new URLSearchParams(Object.entries(filter).map(([name, value]) => [name, String(value)]))}`;
+  const [place, setPlace] = useState({ key, page: 0 });
+  const page = place.key === key ? place.page : 0;
+  const list = useLoad<List<T>>(`${key}&limit=${size}&offset=${page * size}`);
+  return {
+    ...list,
+    rows: list.data?.rows ?? [],
+    total: list.data?.total ?? 0,
+    pager: { page, pages: Math.ceil((list.data?.total ?? 0) / size), go: (to: number) => setPlace({ key, page: to }) },
+  };
+}
