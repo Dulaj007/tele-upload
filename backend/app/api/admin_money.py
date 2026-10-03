@@ -277,7 +277,7 @@ async def _save_method(admin: dict, body: MethodIn, method_id: int | None) -> Me
             admin,
             "payout method changed" if method_id else "payout method added",
             row["name"],
-            f"${row['fee_flat_usd']} + {row['fee_percent']} %, from ${row['min_payout_usd']}"
+            f"${row['fee_flat_usd']:.2f} + {row['fee_percent']:.2f} %, from ${row['min_payout_usd']:.2f}"
             + ("" if row["is_active"] else ", off"),
         )
     return MethodOut(**dict(row))

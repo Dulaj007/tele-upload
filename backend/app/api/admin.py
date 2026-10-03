@@ -25,6 +25,7 @@ from ..client import client_key
 from ..config import settings
 from ..db import pool
 from ..earnings_engine import BALANCE
+from ..heartbeat import BEAT_SECONDS
 from ..library import delete_file, restore_file
 from ..rate_limits import forgive, rate_limit
 from ..security import MAX_PASSWORD, hash_token, new_nonce, verify_password
@@ -153,6 +154,13 @@ async def admin_password(
 # --- overview --------------------------------------------------------------
 
 
+class Process(BaseModel):
+    name: str
+    alive: bool
+    seen_at: str | None
+    problem: str | None
+
+
 class Overview(BaseModel):
     users: int
     files: int
@@ -160,8 +168,11 @@ class Overview(BaseModel):
     downloads_payable: int
     paid_out_usd: Decimal
     pending_payout_usd: Decimal
+    open_payouts: int
     open_contact: int
     open_reports: int
+    lost_files: int
+    processes: list[Process]
 
 
 @router.get("/overview", response_model=Overview)
@@ -175,10 +186,25 @@ async def overview(admin: dict = Depends(current_admin)) -> Overview:
                (SELECT COUNT(*) FROM download_events WHERE payable) AS downloads_payable,
                COALESCE((SELECT SUM(amount_net_usd) FROM payouts WHERE status = 'paid'), 0) AS paid_out_usd,
                COALESCE((SELECT SUM(amount_net_usd) FROM payouts WHERE status = 'pending'), 0) AS pending_payout_usd,
+               (SELECT COUNT(*) FROM payouts WHERE status = 'pending') AS open_payouts,
                (SELECT COUNT(*) FROM contact_messages WHERE resolved_at IS NULL) AS open_contact,
-               (SELECT COUNT(*) FROM file_reports WHERE resolved_at IS NULL) AS open_reports"""
+               (SELECT COUNT(*) FROM file_reports WHERE resolved_at IS NULL) AS open_reports,
+               (SELECT COUNT(*) FROM files WHERE lost_at IS NOT NULL AND deleted_at IS NULL) AS lost_files"""
     )
-    return Overview(**dict(row))
+    beats = {r["name"]: r for r in await db.fetch("SELECT * FROM heartbeats")}
+    processes = []
+    for name in ("upload bot", "delivery bot", "janitor"):
+        seen_at = beats[name]["seen_at"] if name in beats else None
+        processes.append(
+            Process(
+                name=name,
+                alive=seen_at is not None
+                and _now() - seen_at < timedelta(seconds=BEAT_SECONDS * 3),
+                seen_at=seen_at.isoformat() if seen_at else None,
+                problem=beats[name]["problem"] if name in beats else None,
+            )
+        )
+    return Overview(**row, processes=processes)
 
 
 # --- users -------------------------------------------------------------------
@@ -246,17 +272,6 @@ async def list_users(
     )
 
 
-class AdminFileRow(BaseModel):
-    id: int
-    slug: str
-    original_name: str
-    size_bytes: int
-    download_count: int
-    deleted_at: str | None
-    created_at: str
-    telegram_link: str
-
-
 class CountryBreakdown(BaseModel):
     country_code: str | None
     downloads: int
@@ -270,7 +285,6 @@ class AdminUserDetail(BaseModel):
     telegram_username: str | None
     status: str
     created_at: str
-    files: list[AdminFileRow]
     available_usd: Decimal
     held_usd: Decimal
     lifetime_usd: Decimal
@@ -287,12 +301,6 @@ async def user_detail(user_id: int, admin: dict = Depends(current_admin)) -> Adm
     if user is None:
         raise HTTPException(404, "No such user.")
 
-    files = await db.fetch(
-        """SELECT id, slug, original_name, size_bytes, download_count, deleted_at,
-                  created_at, channel_message_id
-           FROM files WHERE owner_id = $1 ORDER BY created_at DESC""",
-        user_id,
-    )
     earnings = await db.fetchrow(BALANCE, user_id)
     countries = await db.fetch(
         """SELECT country_code, COUNT(*) AS downloads,
@@ -309,19 +317,6 @@ async def user_detail(user_id: int, admin: dict = Depends(current_admin)) -> Adm
         telegram_username=user["telegram_username"],
         status=user["status"],
         created_at=user["created_at"].isoformat(),
-        files=[
-            AdminFileRow(
-                id=f["id"],
-                slug=f["slug"],
-                original_name=f["original_name"],
-                size_bytes=f["size_bytes"],
-                download_count=f["download_count"],
-                deleted_at=f["deleted_at"].isoformat() if f["deleted_at"] else None,
-                created_at=f["created_at"].isoformat(),
-                telegram_link=_tg_link(f["channel_message_id"]),
-            )
-            for f in files
-        ],
         available_usd=earnings["available_usd"],
         held_usd=earnings["held_usd"],
         lifetime_usd=earnings["lifetime_usd"],
@@ -371,57 +366,54 @@ async def _handle(conn, user_id: int) -> str:
 # --- files -------------------------------------------------------------------
 
 
-class AdminFileListRow(BaseModel):
-    id: int
+class AdminFileRow(BaseModel):
     slug: str
     original_name: str
+    owner_id: int
     owner_handle: str
     size_bytes: int
     download_count: int
+    lost: bool
     deleted_at: str | None
+    restorable: bool
     created_at: str
     telegram_link: str
 
 
 class AdminFileList(BaseModel):
     total: int
-    rows: list[AdminFileListRow]
+    rows: list[AdminFileRow]
 
 
 @router.get("/files", response_model=AdminFileList)
 async def list_files(
-    page: Paging, q: str = "", admin: dict = Depends(current_admin)
+    page: Paging, q: str = "", owner: int | None = None, admin: dict = Depends(current_admin)
 ) -> AdminFileList:
+    """The search takes a part of a name, a handle, or a whole share link."""
     db = await pool()
-    like = contains(q)
+    found = """FROM files f JOIN users u ON u.id = f.owner_id
+               WHERE (f.original_name ILIKE $1 OR u.handle ILIKE $1 OR f.slug = $2)
+                 AND ($3::bigint IS NULL OR f.owner_id = $3)"""
+    search = (contains(q), q.strip().rsplit("/", 1)[-1], owner)
     rows = await db.fetch(
-        """SELECT f.id, f.slug, f.original_name, u.handle AS owner_handle, f.size_bytes,
-                  f.download_count, f.deleted_at, f.created_at, f.channel_message_id
-           FROM files f JOIN users u ON u.id = f.owner_id
-           WHERE ($1 = '' OR f.original_name ILIKE $2 OR u.handle ILIKE $2)
-           ORDER BY f.created_at DESC LIMIT $3 OFFSET $4""",
-        q,
-        like,
+        f"SELECT f.*, u.handle AS owner_handle {found} ORDER BY f.id DESC LIMIT $4 OFFSET $5",
+        *search,
         page.limit,
         page.offset,
     )
-    total = await db.fetchval(
-        """SELECT COUNT(*) FROM files f JOIN users u ON u.id = f.owner_id
-           WHERE ($1 = '' OR f.original_name ILIKE $2 OR u.handle ILIKE $2)""",
-        q,
-        like,
-    )
     return AdminFileList(
-        total=total,
+        total=await db.fetchval(f"SELECT COUNT(*) {found}", *search),
         rows=[
-            AdminFileListRow(
-                id=r["id"],
+            AdminFileRow(
                 slug=r["slug"],
                 original_name=r["original_name"],
+                owner_id=r["owner_id"],
                 owner_handle=r["owner_handle"],
                 size_bytes=r["size_bytes"],
                 download_count=r["download_count"],
+                lost=r["lost_at"] is not None,
                 deleted_at=r["deleted_at"].isoformat() if r["deleted_at"] else None,
+                restorable=r["deleted_at"] is not None and r["purged_at"] is None,
                 created_at=r["created_at"].isoformat(),
                 telegram_link=_tg_link(r["channel_message_id"]),
             )
@@ -465,26 +457,36 @@ class ContactRow(BaseModel):
     resolved_at: str | None
 
 
-@router.get("/contact-messages", response_model=list[ContactRow])
+class ContactList(BaseModel):
+    total: int
+    rows: list[ContactRow]
+
+
+@router.get("/contact-messages", response_model=ContactList)
 async def list_contact(
-    open_only: bool = False, admin: dict = Depends(current_admin)
-) -> list[ContactRow]:
+    page: Paging, done: bool = False, admin: dict = Depends(current_admin)
+) -> ContactList:
     db = await pool()
-    where = "WHERE resolved_at IS NULL" if open_only else ""
+    where = f"WHERE resolved_at IS {'NOT NULL' if done else 'NULL'}"
     rows = await db.fetch(
-        f"SELECT * FROM contact_messages {where} ORDER BY created_at DESC LIMIT 200"
+        f"SELECT * FROM contact_messages {where} ORDER BY id DESC LIMIT $1 OFFSET $2",
+        page.limit,
+        page.offset,
     )
-    return [
-        ContactRow(
-            id=r["id"],
-            name=r["name"],
-            email=r["email"],
-            message=r["message"],
-            created_at=r["created_at"].isoformat(),
-            resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
-        )
-        for r in rows
-    ]
+    return ContactList(
+        total=await db.fetchval(f"SELECT COUNT(*) FROM contact_messages {where}"),
+        rows=[
+            ContactRow(
+                id=r["id"],
+                name=r["name"],
+                email=r["email"],
+                message=r["message"],
+                created_at=r["created_at"].isoformat(),
+                resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
+            )
+            for r in rows
+        ],
+    )
 
 
 @router.post("/contact-messages/{msg_id}/resolve")
@@ -504,8 +506,11 @@ async def resolve_contact(msg_id: int, admin: dict = Depends(current_admin)) -> 
 
 class ReportRow(BaseModel):
     id: int
-    file_id: int
+    slug: str
     file_name: str
+    file_deleted: bool
+    telegram_link: str
+    owner_id: int
     owner_handle: str
     reason: str
     message: str | None
@@ -514,35 +519,47 @@ class ReportRow(BaseModel):
     resolution: str | None
 
 
-@router.get("/file-reports", response_model=list[ReportRow])
+class ReportList(BaseModel):
+    total: int
+    rows: list[ReportRow]
+
+
+@router.get("/file-reports", response_model=ReportList)
 async def list_reports(
-    open_only: bool = False, admin: dict = Depends(current_admin)
-) -> list[ReportRow]:
+    page: Paging, done: bool = False, admin: dict = Depends(current_admin)
+) -> ReportList:
     db = await pool()
-    where = "WHERE r.resolved_at IS NULL" if open_only else ""
+    where = f"WHERE r.resolved_at IS {'NOT NULL' if done else 'NULL'}"
     rows = await db.fetch(
-        f"""SELECT r.id, r.file_id, r.reason, r.message, r.created_at, r.resolved_at, r.resolution,
-                   f.original_name AS file_name, u.handle AS owner_handle
+        f"""SELECT r.*, f.slug, f.original_name AS file_name, f.owner_id, f.channel_message_id,
+                   f.deleted_at IS NOT NULL AS file_deleted, u.handle AS owner_handle
             FROM file_reports r
             JOIN files f ON f.id = r.file_id
             JOIN users u ON u.id = f.owner_id
-            {where}
-            ORDER BY r.created_at DESC LIMIT 200"""
+            {where} ORDER BY r.id DESC LIMIT $1 OFFSET $2""",
+        page.limit,
+        page.offset,
     )
-    return [
-        ReportRow(
-            id=r["id"],
-            file_id=r["file_id"],
-            file_name=r["file_name"],
-            owner_handle=r["owner_handle"],
-            reason=r["reason"],
-            message=r["message"],
-            created_at=r["created_at"].isoformat(),
-            resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
-            resolution=r["resolution"],
-        )
-        for r in rows
-    ]
+    return ReportList(
+        total=await db.fetchval(f"SELECT COUNT(*) FROM file_reports r {where}"),
+        rows=[
+            ReportRow(
+                id=r["id"],
+                slug=r["slug"],
+                file_name=r["file_name"],
+                file_deleted=r["file_deleted"],
+                telegram_link=_tg_link(r["channel_message_id"]),
+                owner_id=r["owner_id"],
+                owner_handle=r["owner_handle"],
+                reason=r["reason"],
+                message=r["message"],
+                created_at=r["created_at"].isoformat(),
+                resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
+                resolution=r["resolution"],
+            )
+            for r in rows
+        ],
+    )
 
 
 class ResolveReport(BaseModel):
