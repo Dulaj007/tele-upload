@@ -6,7 +6,8 @@ import os
 SERVER = os.environ.get("TEST_DATABASE_URL", "postgresql://sluice:sluice@127.0.0.1:5432/postgres")
 NAME = f"tele_upload_test_{os.getpid()}"
 
-# Before anything from the app is imported, because it reads its settings then.
+# Before anything from the app is imported, because it reads its settings then. Whatever
+# somebody has in their own .env must not change a result.
 os.environ.update(
     DATABASE_URL=f"{SERVER.rsplit('/', 1)[0]}/{NAME}",
     SECRET_KEY="only-for-the-tests-only-for-the-tests",
@@ -18,6 +19,18 @@ os.environ.update(
     STORAGE_CHANNEL_ID="-1001234567890",
     GATE_STEPS="3",
     GATE_STEP_SECONDS="10",
+    REQUIRED_GROUP_ID="",
+    REQUIRED_GROUP_URL="",
+    TELEGRAM_API_URL="",
+    TRUSTED_PROXIES="",
+    EARNINGS_HOLD_DAYS="3",
+    EARNINGS_DEDUPE_HOURS="24",
+    MIN_PAYOUT_USD="20",
+    DELIVERED_MESSAGE_TTL_SECONDS="600",
+    UPLOAD_WINDOW_SECONDS="600",
+    DELETED_FILE_GRACE_DAYS="7",
+    IP_RETENTION_DAYS="30",
+    BOT_VELOCITY_LIMIT="20",
     ADMIN_USERNAME="",
     ADMIN_PASSWORD="",
     GEOIP_COUNTRY_DB_PATH="",

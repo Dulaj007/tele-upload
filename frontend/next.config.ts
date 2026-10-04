@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+// One .env for the whole repository. In a container the settings come from outside.
+try {
+  process.loadEnvFile("../.env");
+} catch {}
+
 const config: NextConfig = {
   poweredByHeader: false,
   output: "standalone",
