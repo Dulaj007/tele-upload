@@ -1,48 +1,98 @@
+# Everything on one server: docker compose up -d --build
+# Settings come from .env, see .env.example.
+
+x-backend: &backend
+  image: tele-upload-backend
+  build: ./backend
+  restart: unless-stopped
+  env_file: .env
+  environment: &backend-env
+    DATABASE_URL: postgresql://sluice:${DB_PASSWORD:-sluice}@db:5432/sluice
+    GEOIP_COUNTRY_DB_PATH: /srv/geoip/GeoLite2-Country.mmdb
+    GEOIP_ASN_DB_PATH: /srv/geoip/GeoLite2-ASN.mmdb
+    # Caddy, see below. Not the website: that one passes on whatever address a visitor made up.
+    TRUSTED_PROXIES: 172.30.77.250
+  volumes:
+    - ./backend/geoip:/srv/geoip:ro
+  depends_on:
+    db: { condition: service_healthy }
+
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: sluice
-      POSTGRES_PASSWORD: sluice
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-sluice}
       POSTGRES_DB: sluice
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sluice"]
+      test: ["CMD-SHELL", "pg_isready -U sluice -h 127.0.0.1"]
       interval: 5s
-      retries: 10
-    ports: ["5432:5432"]
+      retries: 20
+    # For work on the code, and only from this computer
+    ports: ["127.0.0.1:${DB_PORT:-5432}:5432"]
 
   api:
-    build: ./backend
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
-    env_file: .env
-    volumes:
-      - ./backend/geoip:/srv/geoip:ro
-    depends_on:
-      db: { condition: service_healthy }
-    ports: ["8000:8000"]
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 5s
+      retries: 20
 
-  uploadbot:
-    build: ./backend
+  # These three wait for the API, because it brings the database up to date
+  uploadbot: &bot
+    <<: *backend
     command: python -m app.bots.upload_bot
-    env_file: .env
     depends_on:
-      db: { condition: service_healthy }
+      api: { condition: service_healthy }
 
   deliverybot:
-    build: ./backend
+    <<: *bot
     command: python -m app.bots.delivery_bot
-    env_file: .env
-    depends_on:
-      db: { condition: service_healthy }
 
   janitor:
-    build: ./backend
+    <<: *bot
     command: python -m app.workers.janitor
-    env_file: .env
+
+  web:
+    image: tele-upload-web
+    build:
+      context: ./frontend
+      args: { SITE_URL: "${SITE_URL}" }
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8000
+      SITE_URL: ${SITE_URL}
+      ADMIN_PATH_TOKEN: ${ADMIN_PATH_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/robots.txt').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 20
     depends_on:
-      db: { condition: service_healthy }
+      api: { condition: service_healthy }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_URL}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      web: { condition: service_healthy }
+    networks:
+      default: { ipv4_address: 172.30.77.250 }
+
+networks:
+  default:
+    ipam:
+      # The others get theirs from the first half, so the one of Caddy stays free
+      config: [{ subnet: 172.30.77.0/24, ip_range: 172.30.77.0/25 }]
 
 volumes:
   pgdata:
+  certificates:
