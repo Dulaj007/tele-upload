@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import sys
 import time
 from urllib.parse import parse_qsl
 
@@ -229,4 +230,5 @@ def server() -> FastAPI:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(server(), host="127.0.0.1", port=8081, log_level="warning")
+    host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
+    uvicorn.run(server(), host=host, port=8081, log_level="warning")

@@ -56,3 +56,30 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+
+  # All containers together, with an imitation of Telegram: one file on its whole way
+  system:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: docker-compose.yml:deploy/smoke.yml
+    steps:
+      - uses: actions/checkout@v5
+      - name: Settings, starting from the example
+        run: |
+          sed -E \
+            -e 's|^(SITE_URL)=.*|\1=http://caddy|' \
+            -e 's|^(SECRET_KEY)=.*|\1=only-for-the-pipeline-only-for-the-pipeline|' \
+            -e 's|^(UPLOAD_BOT_TOKEN)=.*|\1=1:up|' \
+            -e 's|^(DELIVERY_BOT_TOKEN)=.*|\1=2:down|' \
+            -e 's|^(ADMIN_USERNAME)=.*|\1=keeper|' \
+            -e 's|^(ADMIN_PASSWORD)=.*|\1=only-for-the-pipeline|' \
+            -e 's|^(ADMIN_PATH_TOKEN)=.*|\1=towpath|' \
+            -e 's|^(GATE_STEP_SECONDS)=.*|\1=1|' \
+            -e 's|^(EARNINGS_HOLD_DAYS)=.*|\1=0|' \
+            .env.example > .env
+      - run: docker compose up -d --build --wait --wait-timeout 300
+      - run: docker compose run --rm smoke
+      - name: What the containers say
+        if: failure()
+        run: docker compose ps -a && docker compose logs --no-color --tail 80

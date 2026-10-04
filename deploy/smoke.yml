@@ -1,0 +1,38 @@
+# The whole system without Telegram, for the pipeline. SITE_URL has to be http://caddy then.
+#   docker compose -f docker-compose.yml -f deploy/smoke.yml up -d --build --wait
+#   docker compose -f docker-compose.yml -f deploy/smoke.yml run --rm smoke
+x-bot: &bot
+  environment:
+    TELEGRAM_API_URL: http://telegram:8081
+  depends_on:
+    telegram: { condition: service_healthy }
+
+services:
+  telegram:
+    image: tele-upload-backend
+    build: ./backend
+    command: python -m tests.telegram 0.0.0.0
+    env_file: .env
+    volumes:
+      - ./backend/tests:/srv/tests:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/chat/1', timeout=3)"]
+      interval: 3s
+      retries: 20
+  uploadbot: *bot
+  deliverybot: *bot
+  janitor: *bot
+
+  smoke:
+    image: tele-upload-backend
+    build: ./backend
+    profiles: [smoke]
+    command: python smoke.py
+    environment:
+      SITE: http://caddy
+      TELEGRAM: http://telegram:8081
+      ADMIN_PATH_TOKEN: ${ADMIN_PATH_TOKEN}
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - ./deploy/smoke.py:/srv/smoke.py:ro
