@@ -373,17 +373,25 @@ that, and pretending otherwise would be dishonest.
 
 ## 10. Operations
 
-`docker-compose.yml` brings up Postgres, api, uploadbot, deliverybot, janitor
-and web. Configuration is entirely environment-driven; `.env.example`
-enumerates every variable.
+`docker-compose.yml` brings up everything: Postgres, api, both bots, janitor, web, and
+Caddy in front. Configuration is entirely environment-driven; `.env.example` explains
+every variable.
+
+**One address.** Caddy sends `/api` to the API and the rest to the website. It also
+writes where a visitor comes from, and it is the only address in `TRUSTED_PROXIES`. The
+website is not, although it can pass on requests as well: it hands over whatever
+`X-Forwarded-For` a visitor made up, which would get around every limit.
+
+**The whole way, tested.** The pipeline starts all containers with an imitation of
+Telegram and sends one file through them (`deploy/smoke.py`): signup, upload, gate,
+delivery, balance, admin panel.
 
 **Backup priority.** The database is the asset. The files are recoverable by
 re-upload; the slug-to-message-id mapping is not recoverable by any means. Back
 up Postgres. The channel without the index is a pile of unreachable messages.
 
-**Health.** `GET /healthz` on the API checks Postgres. Bots log
-`FLOOD_WAIT` durations; sustained flood waits are the leading indicator of
-trouble with Telegram.
+**Health.** `GET /healthz` on the API checks Postgres. Both bots and the janitor leave a
+sign of life in the database every half a minute, and the admin panel shows it.
 
 ---
 
@@ -410,8 +418,8 @@ and keep master copies of anything that matters elsewhere.
 
 ## 12. Roadmap
 
-**v1.1** — Per-file expiry and manual delete from the dashboard. Download
-analytics with a per-step abandonment funnel. `/list` and `/delete` in the bot.
+**v1.1** — Per-file expiry. A per-step abandonment funnel. `/delete` in the bot.
+Deleting an account from the admin panel.
 
 **v1.2** — Ad slot abstraction with server-side impression logging, so the
 network is swappable by configuration. Periodic group-membership revalidation.

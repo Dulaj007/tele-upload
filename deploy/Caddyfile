@@ -1,0 +1,11 @@
+# One address for everything: /api goes to the API, the rest to the website.
+# With a domain in SITE_ADDRESS, Caddy gets the certificate for it by itself.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
