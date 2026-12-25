@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -9,6 +12,7 @@ from ..config import settings
 from ..db import pool
 from ..library import delete_file, restore_file
 from .auth import current_user
+from .paging import Paging, contains
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -16,43 +20,64 @@ router = APIRouter(prefix="/files", tags=["files"])
 class FileRow(BaseModel):
     slug: str
     name: str
-    stored_name: str
     size_bytes: int
     kind: str
     download_count: int
+    earned_usd: Decimal
     created_at: str
     share_url: str
+    lost: bool  # The channel does not have it any more, the link is dead
+    kept_until: str | None  # Only of deleted files that can still be brought back
 
 
 class FileList(BaseModel):
-    handle: str
     total: int
-    files: list[FileRow]
+    rows: list[FileRow]
+
+
+SORTS = {
+    "newest": "f.id DESC",
+    "downloads": "f.download_count DESC, f.id DESC",
+    "size": "f.size_bytes DESC, f.id DESC",
+}
 
 
 @router.get("", response_model=FileList)
-async def list_files(user: dict = Depends(current_user)) -> FileList:
+async def list_files(
+    page: Paging,
+    q: str = "",
+    sort: Literal["newest", "downloads", "size"] = "newest",
+    deleted: bool = False,
+    user: dict = Depends(current_user),
+) -> FileList:
     db = await pool()
+    state = (
+        "f.deleted_at IS NOT NULL AND f.purged_at IS NULL" if deleted else "f.deleted_at IS NULL"
+    )
+    found = f"FROM files f WHERE f.owner_id = $1 AND f.original_name ILIKE $2 AND {state}"
     rows = await db.fetch(
-        """SELECT slug, original_name, stored_name, size_bytes, kind,
-                  download_count, created_at
-           FROM files WHERE owner_id = $1 AND deleted_at IS NULL
-           ORDER BY created_at DESC LIMIT 200""",
+        f"""SELECT f.*, (SELECT COALESCE(SUM(amount_usd), 0) FROM download_events
+                         WHERE file_id = f.id AND payable) AS earned_usd
+            {found} ORDER BY {SORTS[sort]} LIMIT $3 OFFSET $4""",
         user["id"],
+        contains(q),
+        page.limit,
+        page.offset,
     )
     return FileList(
-        handle=user["handle"],
-        total=len(rows),
-        files=[
+        total=await db.fetchval(f"SELECT COUNT(*) {found}", user["id"], contains(q)),
+        rows=[
             FileRow(
                 slug=r["slug"],
                 name=r["original_name"],
-                stored_name=r["stored_name"],
                 size_bytes=r["size_bytes"],
                 kind=r["kind"],
                 download_count=r["download_count"],
+                earned_usd=r["earned_usd"],
                 created_at=r["created_at"].isoformat(),
                 share_url=f"{settings.site_url}/d/{r['slug']}",
+                lost=r["lost_at"] is not None,
+                kept_until=r["purge_at"].isoformat() if r["purge_at"] else None,
             )
             for r in rows
         ],
