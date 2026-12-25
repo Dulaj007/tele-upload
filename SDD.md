@@ -49,7 +49,7 @@ Five processes behind one database.
 
 | Process | Runtime | Responsibility |
 |---|---|---|
-| `web` | Next.js 14 | Frontend. Landing, auth, dashboard, gate pages. |
+| `web` | Next.js 16 | Frontend. Landing, auth, dashboard, gate pages. |
 | `api` | FastAPI | REST API. Auth, file index, gate state machine. |
 | `uploadbot` | python-telegram-bot | Onboarding, terms, group check, file ingest. |
 | `deliverybot` | python-telegram-bot | Token redemption, file delivery. |
@@ -313,32 +313,39 @@ and a link to the site rather than a silent failure.
 
 ## 8. Frontend
 
-Next.js 14 App Router. The frontend holds no secrets and talks only to the API
-over `fetch` with credentials included.
+Next.js 16 App Router. The browser reaches the API as `/api` on the address of the
+website, so the session cookie needs no exceptions and the API needs no CORS. Pages
+that show something before any script runs, such as the name of a shared file in a
+link preview, ask the API from the server (`lib/server.ts`).
 
 | Route | Purpose |
 |---|---|
-| `/` | Landing. Hero, live process map, disclosure. |
-| `/signup` | Three-phase: deep link → code → password. |
-| `/login` | Handle plus password. |
-| `/dashboard` | File list, share links, copy buttons. |
+| `/` | Landing. The lock, rates, a calculator, questions. |
+| `/signup` | Three stages: deep link → code → password. Survives a reload. |
+| `/login`, `/reset/[token]` | Handle plus password, and the way back in through the bot. |
 | `/upload` | Signpost to the bot. No file input, by design. |
 | `/d/[slug]` | The gate. Client renders steps, server rules. |
+| `/dashboard` | Files, earnings, payouts, settings. |
+| `/console` | Admin panel. |
+| `/how-it-works`, `/contact` | Explanation, and the form that needs no account. |
 | `/terms`, `/privacy` | Linked from the bot's onboarding. |
+
+Numbers in the texts (rates, waiting time, smallest payout) come from
+`GET /public/facts`, none is written down a second time.
 
 ### 8.1 Visual direction
 
-Dark, but not the default near-black-plus-one-acid-accent. The palette is a deep
-blue-black (`#0A0E1A`) with a **two-tone signal system**: cyan `#6BE3F5` for the
-machine side of the flow and sodium amber `#FFB454` for the human side. The
-process map warms from cyan to amber as the file travels from storage toward a
-person, so the colour encodes the architecture rather than decorating it.
+A gate that makes people wait is a lock, so it looks like one. `components/Lock.tsx`
+draws a staircase of canal locks with one chamber per step. The water rises exactly
+as long as the wait takes, then the lamp turns green, the gate goes up and the boat
+with the file sails on. The home page shows the same drawing as a loop.
 
-Display face is Bricolage Grotesque, body Public Sans, data JetBrains Mono.
+The colours come from there: canal water, brick, sandstone, and the black beams with
+a white end that open lock gates, which became the buttons. Light and dark follow the
+system. All of it is one style sheet, `app/globals.css`, with Sofia Sans for text and
+its extra condensed cut for headlines.
 
-The signature element is the process map on the landing page: a live routing
-diagram with a pulse travelling the wire, nodes that light on hover, and the
-gate rendered as an actual constriction in the channel.
+The movement is CSS only. Who prefers less motion sees the scene change without it.
 
 ---
 

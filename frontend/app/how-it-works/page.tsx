@@ -1,86 +1,74 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import Footer from "@/components/Footer";
-import Nav from "@/components/Nav";
+import { connection } from "next/server";
+import Frame from "@/components/Frame";
+import Lock from "@/components/Lock";
+import { publicFacts } from "@/lib/server";
 
-export default function HowItWorksPage() {
+export const metadata: Metadata = {
+  title: "How it works",
+  description: "What happens to a file between your chat and the chat of the person who downloads it.",
+};
+
+export default async function HowItWorks() {
+  await connection();
+  const facts = await publicFacts();
+  const steps = facts?.gate_steps ?? 3;
   return (
-    <>
-      <Nav />
-      <main className="mx-auto max-w-6xl px-6 py-16 md:py-24">
-        <p className="font-mono text-[11px] uppercase tracking-[0.24em] text-ice">
-          Under the hood
-        </p>
-        <h1 className="mt-5 font-display text-3xl tracking-tight md:text-4xl">
-          What actually happens to a file
-        </h1>
-        <p className="mt-4 max-w-2xl text-sm leading-relaxed text-muted">
-          Tele Upload is built on Telegram. Your file is uploaded through a Telegram bot and
-          stored as a message in a private channel; every download hands off to Telegram
-          to actually move the bytes. We never see or hold the file itself — only a
-          pointer to it, and a record of who downloaded it and when, for pricing and payout
-          purposes.
+    <Frame>
+      <Lock steps={steps} at={Math.min(2, steps)} filling still />
+      <article className="wrap page text">
+        <h1>How it works</h1>
+        <p>
+          Tele Upload is a link in front of Telegram. We keep the name of your file, its size, and the place where Telegram stores it.
+          The file itself never passes through our servers.
         </p>
 
-        <div className="mt-12 grid gap-px overflow-hidden border border-line bg-line md:grid-cols-3">
-          {[
-            {
-              k: "00 bytes",
-              t: "Never proxied",
-              d: "Uploads go from your Telegram client to Telegram. Downloads go from Telegram to the recipient. We hold a message ID.",
-            },
-            {
-              k: "10 sec ×3",
-              t: "Enforced server-side",
-              d: "The countdown is decoration. Signed single-use tokens with real elapsed-time checks are what gate the download.",
-            },
-            {
-              k: "10 min",
-              t: "Then it is gone",
-              d: "Delivered files delete themselves from the chat. The schedule lives in the database, so a restart cannot orphan one.",
-            },
-          ].map((c) => (
-            <div key={c.t} className="bg-panel/70 p-7">
-              <p className="font-mono text-xs uppercase tracking-[0.16em] text-sodium">{c.k}</p>
-              <h3 className="mt-4 font-display text-lg">{c.t}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted">{c.d}</p>
-            </div>
-          ))}
-        </div>
+        <h2>When you upload</h2>
+        <p>
+          You send the file to the upload bot. The bot puts a copy into a private channel and answers with a link. The same file sent
+          twice gives the same link.
+        </p>
 
-        <div className="mt-16 max-w-2xl border-l-2 border-sodium/60 pl-6">
-          <h2 className="font-display text-xl tracking-tight">What this depends on</h2>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            Tele Upload runs on a platform it does not own. If a bot is banned or the
-            storage channel is removed, every link stops working at once. The
-            design hedges against it — we store message IDs rather than file IDs, so
-            a replacement bot can serve the whole history — but no hedge survives an
-            account-level ban. Keep your originals somewhere you control.
-          </p>
-          <p className="mt-4 text-sm leading-relaxed text-muted">
-            Upload only what you own or have permission to share.
-          </p>
-        </div>
+        <h2>When somebody opens the link</h2>
+        <p>
+          The page raises them through {steps === 1 ? "one lock" : `${steps} locks`}, {facts?.gate_step_seconds ?? 10} seconds each. The
+          server keeps the time, so going faster is not possible. The last gate opens a chat with the delivery bot, and the bot sends the
+          file. After {facts?.delete_after_minutes ?? 10} minutes it takes the message back, so whoever wants to keep the file saves it.
+        </p>
 
-        <div className="mt-16 max-w-2xl">
-          <h2 className="font-display text-xl tracking-tight">How earnings are counted</h2>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            A download only counts once the file actually reaches someone in Telegram —
-            not just when they finish the wait on this site. We look at roughly where the
-            download happened to apply that country&apos;s rate, filter out traffic that
-            looks automated, and only count one paid download per visitor per file within
-            a rolling window, so refreshing your own link repeatedly doesn&apos;t inflate
-            your balance.
-          </p>
-        </div>
+        <h2>What a download is worth</h2>
+        <p>
+          It counts when the file has arrived in the chat, not before. The country of the visitor decides the rate. These downloads stay
+          in your history, but bring no money:
+        </p>
+        <ul>
+          <li>your own,</li>
+          <li>a second one of the same file by the same person within {facts?.repeat_hours ?? 24} hours,</li>
+          <li>visits that look like a script and not like a person.</li>
+        </ul>
+        <p>
+          New money is held back for {facts?.hold_days ?? 3} days. Then you can ask for a payout on your dashboard. A person checks the
+          request and sends the money. If a payout is rejected, you see the reason.
+        </p>
 
-        <Link
-          href="/signup"
-          className="mt-12 inline-block border border-ice/50 bg-ice/10 px-6 py-3 font-mono text-xs uppercase tracking-[0.16em] text-ice transition-colors hover:bg-ice/20"
-        >
-          Start earning
-        </Link>
-      </main>
-      <Footer />
-    </>
+        <h2>When you delete a file</h2>
+        <p>
+          The link stops working at once. For seven days you can bring the file back, then it is deleted from the channel as well.
+        </p>
+
+        <h2>What this depends on</h2>
+        <p>
+          Telegram. If Telegram closes the channel or a bot, links can stop working, and we cannot prevent that. Keep the original of
+          everything you upload.
+        </p>
+        <div className="actions">
+          <Link href="/signup" className="beam">
+            Sign up with Telegram
+          </Link>
+          <Link href="/contact">Ask a question</Link>
+        </div>
+      </article>
+    </Frame>
   );
 }

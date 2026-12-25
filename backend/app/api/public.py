@@ -1,4 +1,4 @@
-"""Unauthenticated aggregate stats, the contact form, and file reports.
+"""What anybody may read, the contact form, and file reports.
 
 Contact and report submissions are both unauthenticated by design -- the
 homepage's whole audience for contact is people without an account yet, and
@@ -16,52 +16,77 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..client import client_key
+from ..config import settings
 from ..db import pool
+from ..earnings_engine import get_cpm_rate
 from ..rate_limits import rate_limit
+from .download import load_file
 
 router = APIRouter(prefix="/public", tags=["public"])
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-class PublicStats(BaseModel):
-    paid_out_usd: Decimal
-    countries: int
-    earners: int
-
-
-@router.get("/stats", response_model=PublicStats)
-async def stats() -> PublicStats:
-    db = await pool()
-    row = await db.fetchrow(
-        """SELECT
-               COALESCE((SELECT SUM(amount_net_usd) FROM payouts WHERE status = 'paid'), 0) AS paid_out_usd,
-               (SELECT COUNT(DISTINCT country_code) FROM download_events
-                    WHERE payable AND country_code IS NOT NULL) AS countries,
-               (SELECT COUNT(DISTINCT owner_id) FROM download_events WHERE payable) AS earners"""
-    )
-    return PublicStats(
-        paid_out_usd=row["paid_out_usd"], countries=row["countries"], earners=row["earners"]
-    )
-
-
-class RateRow(BaseModel):
+class Rate(BaseModel):
     country_code: str
     cpm_usd: Decimal
 
 
-@router.get("/rates", response_model=list[RateRow])
-async def rates(limit: int = 8) -> list[RateRow]:
-    """Top country rates for the homepage teaser. '*' (the fallback) is
-    excluded — it's not a place, it'd just be confusing here."""
+class Facts(BaseModel):
+    rates: list[Rate]
+    other_countries_usd: Decimal
+    hold_days: int
+    repeat_hours: int
+    min_payout_usd: Decimal | None
+    payout_methods: list[str]
+    delete_after_minutes: int
+    gate_steps: int
+    gate_step_seconds: int
+
+
+@router.get("/facts", response_model=Facts)
+async def facts() -> Facts:
+    """Every number the public pages talk about, so none of them is written down twice."""
     db = await pool()
-    rows = await db.fetch(
-        """SELECT country_code, cpm_usd FROM country_rates
-           WHERE country_code != '*'
-           ORDER BY cpm_usd DESC LIMIT $1""",
-        max(1, min(limit, 20)),
+    rates = await db.fetch(
+        "SELECT country_code, cpm_usd FROM country_rates ORDER BY cpm_usd DESC, country_code"
     )
-    return [RateRow(country_code=r["country_code"], cpm_usd=r["cpm_usd"]) for r in rows]
+    methods = await db.fetch(
+        "SELECT name, min_payout_usd FROM payout_method_types WHERE is_active ORDER BY name"
+    )
+    return Facts(
+        rates=[Rate(**r) for r in rates if r["country_code"] != "*"],
+        other_countries_usd=await get_cpm_rate(db, None),
+        hold_days=settings.earnings_hold_days,
+        repeat_hours=settings.earnings_dedupe_hours,
+        min_payout_usd=min((m["min_payout_usd"] for m in methods), default=None),
+        payout_methods=[m["name"] for m in methods],
+        delete_after_minutes=max(1, settings.delivered_message_ttl_seconds // 60),
+        gate_steps=settings.gate_steps,
+        gate_step_seconds=settings.gate_step_seconds,
+    )
+
+
+class SharedFile(BaseModel):
+    slug: str
+    name: str
+    size_bytes: int
+    kind: str
+    owner: str
+
+
+@router.get("/files/{slug}", response_model=SharedFile)
+async def shared_file(slug: str) -> SharedFile:
+    """For the page and the preview of a link. Asked by the website, not by the visitor,
+    so there is no limit here: it would count all visitors as one."""
+    file = await load_file(slug)
+    return SharedFile(
+        slug=slug,
+        name=file["original_name"],
+        size_bytes=file["size_bytes"],
+        kind=file["kind"],
+        owner=file["handle"],
+    )
 
 
 # --- contact -----------------------------------------------------------------

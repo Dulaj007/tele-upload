@@ -1,51 +1,52 @@
-import Footer from "@/components/Footer";
-import Nav from "@/components/Nav";
-import Legal from "@/components/Legal";
+import type { Metadata } from "next";
+import Link from "next/link";
+import Draft from "@/components/Draft";
+import Frame from "@/components/Frame";
 
-export const metadata = { title: "Privacy policy — Tele Upload" };
+export const metadata: Metadata = { title: "Privacy" };
 
-export default function PrivacyPage() {
+export default function Privacy() {
   return (
-    <>
-      <Nav />
-      <Legal title="Privacy policy" updated="Draft — replace before any public launch">
-        <h2>Placeholder notice</h2>
-        <p>
-          Scaffolding, not legal advice. It is accurate about what the software actually
-          does, which is the useful part; the legal framing still needs a professional.
-        </p>
+    <Frame>
+      <article className="wrap page text">
+        <h1>Privacy</h1>
+        <Draft />
+        <p>It does describe exactly what the software does.</p>
 
-        <h2>What is collected</h2>
+        <h2>If you upload files</h2>
         <ul>
-          <li>Your Telegram numeric ID and username, captured once at signup.</li>
-          <li>A password hash. The password itself is never stored.</li>
-          <li>File metadata: names, sizes, types, upload times, download counts.</li>
-          <li>Session tokens, and IP-derived counters used only for rate limiting.</li>
-          <li>For recipients: a Telegram ID and the time terms were acknowledged.</li>
+          <li>Your Telegram ID and username, from the moment you sign up.</li>
+          <li>Your password as a hash, from which it cannot be read.</li>
+          <li>Names, sizes, types and times of your files, and how often each one was downloaded.</li>
+          <li>The payment details you enter, and your payouts.</li>
         </ul>
 
-        <h2>What is not collected</h2>
+        <h2>If you download a file</h2>
+        <ul>
+          <li>Your Telegram ID, the time, and which file it was.</li>
+          <li>The country your address belongs to, because it decides the rate.</li>
+          <li>Your IP address and browser name, to find scripts. Both are deleted after 30 days.</li>
+          <li>A cookie with a random number, so that repeated downloads count once. It lasts one year.</li>
+        </ul>
+
+        <h2>What we never have</h2>
         <p>
-          File contents. Tele Upload never downloads or stores the bytes of any file — it holds
-          a Telegram message ID and asks Telegram to deliver. Your files are subject to
-          Telegram&rsquo;s own privacy policy, which is a separate document you should read.
+          The contents of files. They are stored by Telegram, under{" "}
+          <a href="https://telegram.org/privacy" rel="noreferrer">
+            its own privacy policy
+          </a>
+          .
         </p>
 
-        <h2>Third parties</h2>
-        <p>
-          Telegram receives and stores every file, along with the delivery metadata that
-          entails. Nothing here changes that relationship or shields it.
-        </p>
+        <h2>Cookies</h2>
+        <p>One for signing in, and the one mentioned above. No advertising, no analytics, no fonts or scripts from other sites.</p>
 
-        <h2>Retention and deletion</h2>
+        <h2>Deleting</h2>
         <p>
-          Delivered files are removed from recipient chats after ten minutes. Deleting a
-          file from your dashboard removes it from the index; the underlying Telegram
-          message may persist. Ask for account deletion and both the index rows and the
-          channel messages go.
+          A file you delete is gone for others at once, and leaves the channel after seven days. To delete your account, write to us with
+          the <Link href="/contact">contact form</Link>.
         </p>
-      </Legal>
-      <Footer />
-    </>
+      </article>
+    </Frame>
   );
 }

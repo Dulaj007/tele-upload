@@ -14,7 +14,10 @@ import asyncio
 import itertools
 import json
 import time
+from urllib.parse import parse_qsl
 
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from telegram import Update
 from telegram.request import BaseRequest, RequestData
 
@@ -192,16 +195,13 @@ class Person:
         return newest.get("text") or newest.get("caption") or ""
 
 
-def server():
-    from fastapi import FastAPI, Request
-    from fastapi.responses import JSONResponse
-
+def server() -> FastAPI:
     app, telegram = FastAPI(), Telegram()
     app.state.telegram = telegram
 
     @app.post("/bot{token}/{method}")
     async def api(token: str, method: str, request: Request) -> JSONResponse:
-        data = dict(await request.form())
+        data = dict(parse_qsl((await request.body()).decode()))
         status, answer = telegram.call(token.split(":")[0], method, data)
         if method == "getUpdates" and not answer.get("result"):
             await asyncio.sleep(0.5)

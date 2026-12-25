@@ -1,41 +1,42 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
 export class ApiError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
-    this.status = status;
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: { "Content-Type": "application/json", ...(init.headers ?? {}) },
-  });
+type Options = { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal };
 
-  if (!res.ok) {
-    let detail = "Something went wrong.";
-    try {
-      const body = await res.json();
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new ApiError(res.status, detail);
+/** Calls the API from the browser. Errors carry a text that can be shown as it is. */
+export async function api<T = unknown>(path: string, { method, body, signal }: Options = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method: method ?? (body === undefined ? "GET" : "POST"),
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError(0, "No connection. Check your network and try again.");
   }
-  return res.json() as Promise<T>;
+  const answer = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status, reason(response.status, answer?.detail));
+  return answer as T;
 }
 
-export function formatBytes(n: number): string {
-  if (!n) return "—";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
+function reason(status: number, detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  // A field that was refused: [{ loc: ["body", "name"], msg: "..." }]
+  if (Array.isArray(detail) && typeof detail[0]?.msg === "string") {
+    return `${String(detail[0].loc?.at(-1) ?? "Entry").replaceAll("_", " ")}: ${detail[0].msg}`;
   }
-  return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
+  return status >= 500 ? "The server has a problem. Try again in a moment." : "That did not work.";
+}
+
+export function messageOf(error: unknown): string {
+  return error instanceof ApiError ? error.message : "That did not work. Try again.";
 }

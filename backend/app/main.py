@@ -1,13 +1,15 @@
-"""FastAPI entrypoint. Serves the API only; Next.js is a separate process."""
+"""FastAPI entrypoint. Serves the API only; Next.js is a separate process.
+
+The browser reaches it as /api on the address of the website, so there is no CORS:
+no other site has a reason to call it.
+"""
 
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from . import admin_bootstrap, geoip
 from .api import admin, admin_money, auth, download, earnings, files, public
-from .config import settings
 from .db import close, pool
 from .migrate import migrate
 
@@ -24,14 +26,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Tele Upload API", version="1.0", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.site_url],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 app.include_router(auth.router)
 app.include_router(files.router)
