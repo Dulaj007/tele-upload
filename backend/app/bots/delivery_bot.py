@@ -107,9 +107,11 @@ async def _deliver(update: Update, context: ContextTypes.DEFAULT_TYPE, token: st
         row = await conn.fetchrow(
             """SELECT dt.token, dt.expires_at, dt.consumed_at,
                       dt.origin_ip, dt.country_code, dt.visitor_id, dt.is_bot,
-                      f.id AS file_id, f.owner_id, f.channel_message_id, f.original_name, f.deleted_at
+                      f.id AS file_id, f.owner_id, f.channel_message_id, f.original_name,
+                      f.deleted_at, u.status AS owner_status
                FROM delivery_tokens dt JOIN files f ON f.id = dt.file_id
-               WHERE dt.token = $1 FOR UPDATE""",
+                                       JOIN users u ON u.id = f.owner_id
+               WHERE dt.token = $1 FOR UPDATE OF dt""",
             token,
         )
 
@@ -124,8 +126,8 @@ async def _deliver(update: Update, context: ContextTypes.DEFAULT_TYPE, token: st
         if row["expires_at"] < _now():
             await message.reply_text("That link expired. Go back and repeat the steps.")
             return
-        if row["deleted_at"] is not None:
-            await message.reply_text("The owner removed this file.")
+        if row["deleted_at"] is not None or row["owner_status"] != "active":
+            await message.reply_text("This file was removed.")
             return
 
         # Burn the token inside the transaction so two taps cannot both succeed.

@@ -7,7 +7,6 @@ works for someone who has never heard of this service.
 
 from __future__ import annotations
 
-import ipaddress
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
@@ -15,6 +14,7 @@ from pydantic import BaseModel
 
 from .. import geoip
 from ..bot_heuristics import is_high_velocity, looks_like_bot_ua, looks_like_hosting_org
+from ..client import client_address, client_key
 from ..config import settings
 from ..db import pool
 from ..rate_limits import rate_limit
@@ -62,7 +62,7 @@ async def _load_file(slug: str) -> dict:
     row = await db.fetchrow(
         """SELECT f.id, f.slug, f.original_name, f.size_bytes, f.kind, u.handle
            FROM files f JOIN users u ON u.id = f.owner_id
-           WHERE f.slug = $1 AND f.deleted_at IS NULL""",
+           WHERE f.slug = $1 AND f.deleted_at IS NULL AND u.status = 'active'""",
         slug,
     )
     if row is None:
@@ -88,7 +88,8 @@ async def gate_begin(
     response: Response,
     sluice_visitor: str | None = Cookie(None),
 ) -> GateState:
-    await rate_limit(f"rl:gate:{request.client.host}", 60, 3600)
+    # Generous, because a whole mobile network can share one address.
+    await rate_limit(f"rl:gate:{client_key(request)}", 300, 3600)
     f = await _load_file(slug)
 
     if sluice_visitor is None:
@@ -123,9 +124,7 @@ class Advance(BaseModel):
 
 
 @router.post("/{slug}/advance", response_model=GateState)
-async def gate_advance(slug: str, body: Advance, request: Request) -> GateState:
-    await rate_limit(f"rl:gate:{request.client.host}", 60, 3600)
-
+async def gate_advance(slug: str, body: Advance) -> GateState:
     if body.step < 1 or body.step >= settings.gate_steps:
         raise HTTPException(400, "There is no such step.")
 
@@ -172,8 +171,6 @@ async def gate_unlock(
     request: Request,
     sluice_visitor: str | None = Cookie(None),
 ) -> Unlocked:
-    await rate_limit(f"rl:gate:{request.client.host}", 60, 3600)
-
     try:
         payload = parse_gate_token(body.token, settings.gate_steps)
     except GateError as exc:
@@ -188,19 +185,12 @@ async def gate_unlock(
     # Everything below is the only chance to see the recipient's IP: Telegram
     # never exposes it to a bot. It rides on delivery_tokens so the delivery
     # bot can read it back at the moment of actual delivery.
-    ip = request.client.host if request.client else None
-    origin_ip = None
-    if ip:
-        try:
-            origin_ip = ipaddress.ip_address(ip)
-        except ValueError:
-            origin_ip = None
-
-    country_code, asn_org = await geoip.lookup(ip) if ip else (None, None)
+    origin_ip = client_address(request)
+    country_code, asn_org = await geoip.lookup(str(origin_ip)) if origin_ip else (None, None)
     user_agent = request.headers.get("user-agent")
 
     high_velocity = await is_high_velocity(
-        f"botvel:{ip or 'unknown'}",
+        f"botvel:{client_key(request)}",
         settings.bot_velocity_limit,
         settings.bot_velocity_window_seconds,
     )

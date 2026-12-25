@@ -18,12 +18,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from ..admin_bootstrap import MIN_ADMIN_PASSWORD, set_admin_password
+from ..client import client_key
 from ..config import settings
 from ..db import pool
-from ..rate_limits import rate_limit
-from ..security import new_nonce, verify_password
+from ..rate_limits import forgive, rate_limit
+from ..security import MAX_PASSWORD, hash_token, new_nonce, verify_password
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -45,7 +47,7 @@ async def current_admin(sluice_admin_session: str | None = Cookie(None)) -> dict
     row = await db.fetchrow(
         """SELECT a.* FROM admin_sessions s JOIN admins a ON a.id = s.admin_id
            WHERE s.token = $1 AND s.expires_at > now()""",
-        sluice_admin_session,
+        hash_token(sluice_admin_session),
     )
     if row is None:
         raise HTTPException(401, "Your session expired. Sign in again.")
@@ -56,30 +58,36 @@ async def current_admin(sluice_admin_session: str | None = Cookie(None)) -> dict
 
 
 class AdminLogin(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 @router.post("/login")
 async def admin_login(body: AdminLogin, request: Request, response: Response) -> dict:
-    # Exactly one valid credential pair exists on the whole platform, so
-    # per-account limiting matters at least as much as per-IP here.
-    await rate_limit(f"rl:admin_login:ip:{request.client.host}", 10, 900)
-    await rate_limit(f"rl:admin_login:user:{body.username.lower()}", 5, 900)
+    # Per place, not per name: there is only one name, and a stranger who knows it
+    # could keep the operator out for good.
+    key = f"rl:admin_login:{client_key(request)}"
+    await rate_limit(key, 5, 900)
 
     db = await pool()
     row = await db.fetchrow(
         "SELECT id, username, password_hash FROM admins WHERE lower(username) = lower($1)",
         body.username,
     )
-    if row is None or not verify_password(body.password, row["password_hash"]):
+    if not await verify_password(body.password, row and row["password_hash"]):
         raise HTTPException(401, "That username and password do not match.")
+    await forgive(key)
 
+    await _open_session(db, row["id"], response)
+    return {"username": row["username"]}
+
+
+async def _open_session(conn, admin_id: int, response: Response) -> None:
     token = new_nonce()
-    await db.execute(
+    await conn.execute(
         "INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES ($1, $2, $3)",
-        token,
-        row["id"],
+        hash_token(token),
+        admin_id,
         _now() + timedelta(hours=settings.admin_session_ttl_hours),
     )
     response.set_cookie(
@@ -91,21 +99,41 @@ async def admin_login(body: AdminLogin, request: Request, response: Response) ->
         max_age=settings.admin_session_ttl_hours * 3600,
         path="/",
     )
-    return {"username": row["username"]}
 
 
 @router.post("/logout")
 async def admin_logout(response: Response, sluice_admin_session: str | None = Cookie(None)) -> dict:
     if sluice_admin_session:
         db = await pool()
-        await db.execute("DELETE FROM admin_sessions WHERE token = $1", sluice_admin_session)
-    response.delete_cookie("sluice_admin_session")
+        await db.execute(
+            "DELETE FROM admin_sessions WHERE token = $1", hash_token(sluice_admin_session)
+        )
+    response.delete_cookie("sluice_admin_session", path="/")
     return {"ok": True}
 
 
 @router.get("/me")
 async def admin_me(admin: dict = Depends(current_admin)) -> dict:
     return {"username": admin["username"]}
+
+
+class AdminPassword(BaseModel):
+    current: str = Field(max_length=MAX_PASSWORD)
+    password: str = Field(min_length=MIN_ADMIN_PASSWORD, max_length=MAX_PASSWORD)
+
+
+@router.post("/password")
+async def admin_password(
+    body: AdminPassword, response: Response, admin: dict = Depends(current_admin)
+) -> dict:
+    key = f"rl:admin_password:{admin['id']}"
+    await rate_limit(key, 5, 900)
+    if not await verify_password(body.current, admin["password_hash"]):
+        raise HTTPException(400, "The current password is not right.")
+    await forgive(key)
+    await set_admin_password(admin["username"], body.password)
+    await _open_session(await pool(), admin["id"], response)
+    return {"ok": True}
 
 
 # --- overview --------------------------------------------------------------
