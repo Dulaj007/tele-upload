@@ -4,6 +4,7 @@ This lives in the database rather than in the delivery bot's memory on purpose.
 A bot restart would otherwise leave a file sitting in someone's chat forever,
 which is exactly the promise the bot just made not to break.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -34,9 +35,7 @@ async def sweep_deletions(bot: Bot) -> None:
         except Exception as exc:
             log.warning("delete failed, will retry: %s", exc)
             continue
-        await db.execute(
-            "UPDATE scheduled_deletions SET done_at = now() WHERE id = $1", row["id"]
-        )
+        await db.execute("UPDATE scheduled_deletions SET done_at = now() WHERE id = $1", row["id"])
 
 
 async def prune() -> None:

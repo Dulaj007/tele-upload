@@ -10,6 +10,7 @@ Payout methods are an admin-managed catalog (payout_method_types, see
 admin.py), each with its own fee (flat + percent) and minimum payout. A
 user's saved payment_methods row just points at one of those.
 """
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/earnings", tags=["earnings"])
 
 
 # --- summary / history --------------------------------------------------------
+
 
 class Summary(BaseModel):
     available_usd: Decimal
@@ -50,8 +52,10 @@ async def summary(user: dict = Depends(current_user)) -> Summary:
         user["id"],
     )
     return Summary(
-        available_usd=row["available_usd"], held_usd=row["held_usd"],
-        lifetime_usd=row["lifetime_usd"], downloads_total=row["downloads_total"],
+        available_usd=row["available_usd"],
+        held_usd=row["held_usd"],
+        lifetime_usd=row["lifetime_usd"],
+        downloads_total=row["downloads_total"],
         downloads_payable=row["downloads_payable"],
     )
 
@@ -71,9 +75,7 @@ class History(BaseModel):
 
 
 @router.get("/history", response_model=History)
-async def history(
-    limit: int = 50, offset: int = 0, user: dict = Depends(current_user)
-) -> History:
+async def history(limit: int = 50, offset: int = 0, user: dict = Depends(current_user)) -> History:
     limit = max(1, min(limit, 200))
     db = await pool()
     rows = await db.fetch(
@@ -82,7 +84,9 @@ async def history(
            FROM download_events de JOIN files f ON f.id = de.file_id
            WHERE de.owner_id = $1
            ORDER BY de.created_at DESC LIMIT $2 OFFSET $3""",
-        user["id"], limit, offset,
+        user["id"],
+        limit,
+        offset,
     )
     total = await db.fetchval(
         "SELECT COUNT(*) FROM download_events WHERE owner_id = $1", user["id"]
@@ -91,8 +95,12 @@ async def history(
         total=total,
         rows=[
             HistoryRow(
-                file_name=r["file_name"], country_code=r["country_code"], is_bot=r["is_bot"],
-                payable=r["payable"], amount_usd=r["amount_usd"], created_at=r["created_at"].isoformat(),
+                file_name=r["file_name"],
+                country_code=r["country_code"],
+                is_bot=r["is_bot"],
+                payable=r["payable"],
+                amount_usd=r["amount_usd"],
+                created_at=r["created_at"].isoformat(),
             )
             for r in rows
         ],
@@ -100,6 +108,7 @@ async def history(
 
 
 # --- payout method catalog (read-only here; admin.py owns writes) ------------
+
 
 class PayoutMethodOption(BaseModel):
     id: int
@@ -119,6 +128,7 @@ async def list_payout_method_options() -> list[PayoutMethodOption]:
 
 
 # --- payment methods -----------------------------------------------------------
+
 
 class PaymentMethodIn(BaseModel):
     method_type_id: int
@@ -172,7 +182,10 @@ async def add_payment_method(
         new_id = await conn.fetchval(
             """INSERT INTO payment_methods (user_id, method_type_id, account_identifier, is_default)
                VALUES ($1,$2,$3,$4) RETURNING id""",
-            user["id"], body.method_type_id, body.account_identifier, is_default,
+            user["id"],
+            body.method_type_id,
+            body.account_identifier,
+            is_default,
         )
         row = await conn.fetchrow(_PAYMENT_METHOD_SELECT + " WHERE pm.id = $1", new_id)
     return PaymentMethodOut(**dict(row))
@@ -184,7 +197,8 @@ async def remove_payment_method(method_id: int, user: dict = Depends(current_use
     updated = await db.execute(
         """UPDATE payment_methods SET removed_at = now(), is_default = false
            WHERE id = $1 AND user_id = $2 AND removed_at IS NULL""",
-        method_id, user["id"],
+        method_id,
+        user["id"],
     )
     if updated.endswith("0"):
         raise HTTPException(404, "No such payment method.")
@@ -197,20 +211,20 @@ async def set_default_payment_method(method_id: int, user: dict = Depends(curren
     async with db.acquire() as conn, conn.transaction():
         target = await conn.fetchval(
             "SELECT id FROM payment_methods WHERE id = $1 AND user_id = $2 AND removed_at IS NULL",
-            method_id, user["id"],
+            method_id,
+            user["id"],
         )
         if target is None:
             raise HTTPException(404, "No such payment method.")
         await conn.execute(
             "UPDATE payment_methods SET is_default = false WHERE user_id = $1", user["id"]
         )
-        await conn.execute(
-            "UPDATE payment_methods SET is_default = true WHERE id = $1", method_id
-        )
+        await conn.execute("UPDATE payment_methods SET is_default = true WHERE id = $1", method_id)
     return {"ok": True}
 
 
 # --- payouts ---------------------------------------------------------------
+
 
 class PayoutOut(BaseModel):
     id: int
@@ -235,9 +249,14 @@ async def list_payouts(user: dict = Depends(current_user)) -> list[PayoutOut]:
     )
     return [
         PayoutOut(
-            id=r["id"], method_name=r["method_name"], account_identifier=r["account_identifier"],
-            amount_gross_usd=r["amount_gross_usd"], fee_usd=r["fee_usd"], amount_net_usd=r["amount_net_usd"],
-            status=r["status"], requested_at=r["requested_at"].isoformat(),
+            id=r["id"],
+            method_name=r["method_name"],
+            account_identifier=r["account_identifier"],
+            amount_gross_usd=r["amount_gross_usd"],
+            fee_usd=r["fee_usd"],
+            amount_net_usd=r["amount_net_usd"],
+            status=r["status"],
+            requested_at=r["requested_at"].isoformat(),
             resolved_at=r["resolved_at"].isoformat() if r["resolved_at"] else None,
         )
         for r in rows
@@ -284,17 +303,28 @@ async def request_payout(user: dict = Depends(current_user)) -> PayoutOut:
                VALUES ($1,$2,$3,$4,$5,$6,$7,'pending')
                RETURNING id, method_name, account_identifier, amount_gross_usd, fee_usd,
                          amount_net_usd, status, requested_at, resolved_at""",
-            user["id"], pm["id"], pm["method_name"], pm["account_identifier"], gross, fee, net,
+            user["id"],
+            pm["id"],
+            pm["method_name"],
+            pm["account_identifier"],
+            gross,
+            fee,
+            net,
         )
         await conn.execute(
             "UPDATE download_events SET payout_id = $1 WHERE id = ANY($2::bigint[])",
-            payout["id"], [r["id"] for r in rows],
+            payout["id"],
+            [r["id"] for r in rows],
         )
 
     return PayoutOut(
-        id=payout["id"], method_name=payout["method_name"], account_identifier=payout["account_identifier"],
-        amount_gross_usd=payout["amount_gross_usd"], fee_usd=payout["fee_usd"],
-        amount_net_usd=payout["amount_net_usd"], status=payout["status"],
+        id=payout["id"],
+        method_name=payout["method_name"],
+        account_identifier=payout["account_identifier"],
+        amount_gross_usd=payout["amount_gross_usd"],
+        fee_usd=payout["fee_usd"],
+        amount_net_usd=payout["amount_net_usd"],
+        status=payout["status"],
         requested_at=payout["requested_at"].isoformat(),
         resolved_at=payout["resolved_at"].isoformat() if payout["resolved_at"] else None,
     )

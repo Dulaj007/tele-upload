@@ -56,10 +56,21 @@ cd frontend && npm install && npm run dev
 
 The site is on `:3000`, the API on `:8000`.
 
-Without Docker: apply `backend/sql/schema.sql` to a Postgres database, then run
+Without Docker: start a Postgres database, then run
 `uvicorn app.main:app --reload`, `python -m app.bots.upload_bot`,
 `python -m app.bots.delivery_bot` and `python -m app.workers.janitor` in four
 terminals.
+
+---
+
+## Tests
+
+```bash
+cd backend && pip install -r requirements-dev.txt
+TEST_DATABASE_URL=postgresql://sluice:sluice@localhost:5432/postgres pytest
+```
+
+The tests create a database of their own on that server and remove it again.
 
 ---
 
@@ -76,7 +87,8 @@ backend/
   app/bots/upload_bot.py          terms, group check, file ingest
   app/bots/delivery_bot.py        token redemption, anonymous recipients
   app/workers/janitor.py          ten-minute deletions, row pruning
-  sql/schema.sql                  full DDL
+  migrations/                     database schema, applied when the API starts
+  tests/                          run against a real Postgres
 frontend/
   app/page.tsx                    landing
   app/signup/page.tsx             deep link -> code -> password

@@ -1,0 +1,28 @@
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "RUF"]
+ignore = [
+    "E501",   # the formatter takes care of code, long SQL and texts stay in one piece
+    "S101",   # assert is what tests are made of
+    "S608",   # queries are only put together from fixed parts, values are always bound
+    "RUF001", # typographic characters in texts for people
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402", "S105", "S106", "S107"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Cookie", "fastapi.Depends", "fastapi.Query"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+# One loop for the whole run, because all tests share one connection pool.
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"

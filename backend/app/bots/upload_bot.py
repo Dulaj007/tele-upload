@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from telegram import (
     InlineKeyboardButton,
@@ -31,7 +31,7 @@ from telegram.ext import (
 )
 
 from ..config import settings
-from ..db import close, pool
+from ..db import pool
 from ..security import hash_code, new_signup_code, new_slug
 
 log = logging.getLogger("uploadbot")
@@ -41,7 +41,7 @@ JOINED = {ChatMemberStatus.MEMBER, ChatMemberStatus.ADMINISTRATOR, ChatMemberSta
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _sanitise(name: str) -> str:
@@ -58,6 +58,7 @@ def _human(size: int) -> str:
 
 
 # --- onboarding --------------------------------------------------------------
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     tg = update.effective_user
@@ -81,13 +82,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def _link_signup(update, context, nonce: str, db) -> None:
     tg = update.effective_user
-    row = await db.fetchrow(
-        "SELECT state, expires_at FROM signup_sessions WHERE nonce = $1", nonce
-    )
+    row = await db.fetchrow("SELECT state, expires_at FROM signup_sessions WHERE nonce = $1", nonce)
     if row is None or row["expires_at"] < _now():
-        await update.message.reply_text(
-            "That signup link expired. Start again from the website."
-        )
+        await update.message.reply_text("That signup link expired. Start again from the website.")
         return
     if row["state"] not in ("pending", "linked"):
         await update.message.reply_text("That signup link was already used.")
@@ -105,7 +102,10 @@ async def _link_signup(update, context, nonce: str, db) -> None:
         """UPDATE signup_sessions
            SET telegram_id = $1, tg_username = $2, code_hash = $3, state = 'linked'
            WHERE nonce = $4""",
-        tg.id, tg.username, hash_code(code), nonce,
+        tg.id,
+        tg.username,
+        hash_code(code),
+        nonce,
     )
     handle = tg.username or f"u{tg.id}"
     await update.message.reply_text(
@@ -117,11 +117,15 @@ async def _link_signup(update, context, nonce: str, db) -> None:
 
 
 async def _show_terms(update: Update) -> None:
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Terms of service", url=f"{settings.site_url}/terms"),
-         InlineKeyboardButton("Privacy policy", url=f"{settings.site_url}/privacy")],
-        [InlineKeyboardButton("I agree", callback_data="tos:accept")],
-    ])
+    kb = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Terms of service", url=f"{settings.site_url}/terms"),
+                InlineKeyboardButton("Privacy policy", url=f"{settings.site_url}/privacy"),
+            ],
+            [InlineKeyboardButton("I agree", callback_data="tos:accept")],
+        ]
+    )
     target = update.message or update.callback_query.message
     await target.reply_text(
         "Before you upload anything, read the terms and the privacy policy.\n\n"
@@ -132,10 +136,12 @@ async def _show_terms(update: Update) -> None:
 
 
 async def _show_group(update: Update) -> None:
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Join the group", url=settings.required_group_url)],
-        [InlineKeyboardButton("I joined, check", callback_data="group:check")],
-    ])
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("Join the group", url=settings.required_group_url)],
+            [InlineKeyboardButton("I joined, check", callback_data="group:check")],
+        ]
+    )
     target = update.message or update.callback_query.message
     await target.reply_text(
         "One more step: join the Tele Upload group, then come back and press check.",
@@ -144,16 +150,21 @@ async def _show_group(update: Update) -> None:
 
 
 async def _show_menu(update: Update, handle: str) -> None:
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Upload files", callback_data="upload:begin")],
-        [InlineKeyboardButton("Open dashboard", url=f"{settings.site_url}/dashboard")],
-        [InlineKeyboardButton("My files", callback_data="files:list")],
-    ])
+    kb = InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("Upload files", callback_data="upload:begin")],
+            [InlineKeyboardButton("Open dashboard", url=f"{settings.site_url}/dashboard")],
+            [InlineKeyboardButton("My files", callback_data="files:list")],
+        ]
+    )
     target = update.message or update.callback_query.message
-    await target.reply_text(f"Signed in as {handle}.\n\nWhat would you like to do?", reply_markup=kb)
+    await target.reply_text(
+        f"Signed in as {handle}.\n\nWhat would you like to do?", reply_markup=kb
+    )
 
 
 # --- callbacks ---------------------------------------------------------------
+
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
@@ -169,9 +180,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 f"Create your login first at {settings.site_url}/signup, then come back."
             )
             return
-        await db.execute(
-            "UPDATE users SET tos_accepted_at = now() WHERE telegram_id = $1", tg.id
-        )
+        await db.execute("UPDATE users SET tos_accepted_at = now() WHERE telegram_id = $1", tg.id)
         await _show_group(update)
         return
 
@@ -182,11 +191,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await q.message.reply_text("Could not check the group just now. Try again shortly.")
             return
         if member.status not in JOINED:
-            await q.message.reply_text("You are not in the group yet. Join, then press check again.")
+            await q.message.reply_text(
+                "You are not in the group yet. Join, then press check again."
+            )
             return
-        await db.execute(
-            "UPDATE users SET group_verified_at = now() WHERE telegram_id = $1", tg.id
-        )
+        await db.execute("UPDATE users SET group_verified_at = now() WHERE telegram_id = $1", tg.id)
         user = await db.fetchrow("SELECT handle FROM users WHERE telegram_id = $1", tg.id)
         await _show_menu(update, user["handle"])
         return
@@ -201,7 +210,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                VALUES ($1, 'awaiting_upload', $2)
                ON CONFLICT (telegram_id) DO UPDATE
                SET state = 'awaiting_upload', expires_at = $2, updated_at = now()""",
-            tg.id, _now() + timedelta(seconds=settings.upload_window_seconds),
+            tg.id,
+            _now() + timedelta(seconds=settings.upload_window_seconds),
         )
         await q.message.reply_text(
             "Ready. Send your files now — as many as you like.\n\n"
@@ -242,6 +252,7 @@ async def _require_ready(update: Update, db) -> dict | None:
 
 # --- ingest ------------------------------------------------------------------
 
+
 async def on_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     tg = update.effective_user
     db = await pool()
@@ -258,18 +269,34 @@ async def on_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     msg = update.message
-    media = msg.document or msg.video or msg.audio or msg.voice or (msg.photo[-1] if msg.photo else None)
+    media = (
+        msg.document
+        or msg.video
+        or msg.audio
+        or msg.voice
+        or (msg.photo[-1] if msg.photo else None)
+    )
     if media is None:
         return
 
     original = getattr(media, "file_name", None) or f"{msg.message_id}.bin"
-    kind = ("document" if msg.document else "video" if msg.video
-            else "audio" if msg.audio else "photo" if msg.photo else "file")
+    kind = (
+        "document"
+        if msg.document
+        else "video"
+        if msg.video
+        else "audio"
+        if msg.audio
+        else "photo"
+        if msg.photo
+        else "file"
+    )
 
     # Dedupe before spending an API call.
     existing = await db.fetchrow(
         "SELECT slug FROM files WHERE owner_id = $1 AND file_unique_id = $2 AND deleted_at IS NULL",
-        user["id"], media.file_unique_id,
+        user["id"],
+        media.file_unique_id,
     )
     if existing:
         await msg.reply_text(
@@ -299,9 +326,15 @@ async def on_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             """INSERT INTO files (slug, owner_id, channel_message_id, file_unique_id,
                                   original_name, stored_name, size_bytes, mime_type, kind)
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)""",
-            slug, user["id"], copied.message_id, media.file_unique_id,
-            original, stored_name, getattr(media, "file_size", 0) or 0,
-            getattr(media, "mime_type", None), kind,
+            slug,
+            user["id"],
+            copied.message_id,
+            media.file_unique_id,
+            original,
+            stored_name,
+            getattr(media, "file_size", 0) or 0,
+            getattr(media, "mime_type", None),
+            kind,
         )
 
     await msg.reply_text(
@@ -319,10 +352,12 @@ def build() -> Application:
     app = Application.builder().token(settings.upload_bot_token).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(on_callback))
-    app.add_handler(MessageHandler(
-        filters.Document.ALL | filters.VIDEO | filters.AUDIO | filters.PHOTO | filters.VOICE,
-        on_file,
-    ))
+    app.add_handler(
+        MessageHandler(
+            filters.Document.ALL | filters.VIDEO | filters.AUDIO | filters.PHOTO | filters.VOICE,
+            on_file,
+        )
+    )
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     return app
 

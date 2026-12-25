@@ -5,6 +5,7 @@ password if the account already exists and ADMIN_PASSWORD later changes in
 the environment -- it's a one-time account. Rotate it by hand with psql if
 you ever need to: UPDATE admins SET password_hash = ...
 """
+
 from __future__ import annotations
 
 from .config import settings
@@ -19,5 +20,6 @@ async def ensure_admin_account() -> None:
     await db.execute(
         """INSERT INTO admins (username, password_hash) VALUES ($1, $2)
            ON CONFLICT (username) DO NOTHING""",
-        settings.admin_username, hash_password(settings.admin_password),
+        settings.admin_username,
+        hash_password(settings.admin_password),
     )

@@ -13,7 +13,7 @@ whole point of a share link.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -35,7 +35,7 @@ PENDING: dict[int, str] = {}  # telegram_id -> token, held only across the terms
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -59,11 +59,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if not known:
         PENDING[tg.id] = token
-        kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("Terms", url=f"{settings.site_url}/terms"),
-             InlineKeyboardButton("Privacy", url=f"{settings.site_url}/privacy")],
-            [InlineKeyboardButton("I agree, send the file", callback_data="recipient:accept")],
-        ])
+        kb = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("Terms", url=f"{settings.site_url}/terms"),
+                    InlineKeyboardButton("Privacy", url=f"{settings.site_url}/privacy"),
+                ],
+                [InlineKeyboardButton("I agree, send the file", callback_data="recipient:accept")],
+            ]
+        )
         await update.message.reply_text(
             "First time here. Tele Upload delivers files that other people shared with you.\n\n"
             "Agree to the terms once and your file follows immediately.",
@@ -128,7 +132,8 @@ async def _deliver(update: Update, context: ContextTypes.DEFAULT_TYPE, token: st
         await conn.execute(
             """UPDATE delivery_tokens
                SET consumed_at = now(), consumed_by_telegram_id = $2 WHERE token = $1""",
-            token, tg.id,
+            token,
+            tg.id,
         )
 
     sent = await context.bot.copy_message(

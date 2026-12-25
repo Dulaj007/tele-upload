@@ -4,6 +4,7 @@ Deliberately just one database -- no Redis. Anything that would normally
 live in Redis (rate limits, gate nonces) lives in Postgres instead; see
 rate_limits.py and the gate_nonces table.
 """
+
 import asyncpg
 
 from .config import settings

@@ -8,7 +8,7 @@ works for someone who has never heard of this service.
 from __future__ import annotations
 
 import ipaddress
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -33,14 +33,15 @@ NONCE_TTL = 900
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _register_nonce(nonce: str) -> None:
     db = await pool()
     await db.execute(
         "INSERT INTO gate_nonces (nonce, expires_at) VALUES ($1, now() + make_interval(secs => $2))",
-        nonce, NONCE_TTL,
+        nonce,
+        NONCE_TTL,
     )
 
 
@@ -82,7 +83,9 @@ class GateState(BaseModel):
 
 @router.get("/{slug}", response_model=GateState)
 async def gate_begin(
-    slug: str, request: Request, response: Response,
+    slug: str,
+    request: Request,
+    response: Response,
     sluice_visitor: str | None = Cookie(None),
 ) -> GateState:
     await rate_limit(f"rl:gate:{request.client.host}", 60, 3600)
@@ -90,19 +93,27 @@ async def gate_begin(
 
     if sluice_visitor is None:
         response.set_cookie(
-            "sluice_visitor", new_nonce(),
-            httponly=True, samesite="lax",
+            "sluice_visitor",
+            new_nonce(),
+            httponly=True,
+            samesite="lax",
             secure=settings.site_url.startswith("https"),
-            max_age=VISITOR_COOKIE_MAX_AGE, path="/",
+            max_age=VISITOR_COOKIE_MAX_AGE,
+            path="/",
         )
 
     token, nonce = issue_gate_token(slug, 1)
     await _register_nonce(nonce)
 
     return GateState(
-        slug=slug, name=f["original_name"], size_bytes=f["size_bytes"],
-        owner=f["handle"], step=1, total_steps=settings.gate_steps,
-        wait_seconds=settings.gate_step_seconds, token=token,
+        slug=slug,
+        name=f["original_name"],
+        size_bytes=f["size_bytes"],
+        owner=f["handle"],
+        step=1,
+        total_steps=settings.gate_steps,
+        wait_seconds=settings.gate_step_seconds,
+        token=token,
     )
 
 
@@ -134,9 +145,14 @@ async def gate_advance(slug: str, body: Advance, request: Request) -> GateState:
     await _register_nonce(nonce)
 
     return GateState(
-        slug=slug, name=f["original_name"], size_bytes=f["size_bytes"],
-        owner=f["handle"], step=next_step, total_steps=settings.gate_steps,
-        wait_seconds=settings.gate_step_seconds, token=token,
+        slug=slug,
+        name=f["original_name"],
+        size_bytes=f["size_bytes"],
+        owner=f["handle"],
+        step=next_step,
+        total_steps=settings.gate_steps,
+        wait_seconds=settings.gate_step_seconds,
+        token=token,
     )
 
 
@@ -151,7 +167,9 @@ class Unlocked(BaseModel):
 
 @router.post("/{slug}/unlock", response_model=Unlocked)
 async def gate_unlock(
-    slug: str, body: Unlock, request: Request,
+    slug: str,
+    body: Unlock,
+    request: Request,
     sluice_visitor: str | None = Cookie(None),
 ) -> Unlocked:
     await rate_limit(f"rl:gate:{request.client.host}", 60, 3600)
@@ -183,7 +201,8 @@ async def gate_unlock(
 
     high_velocity = await is_high_velocity(
         f"botvel:{ip or 'unknown'}",
-        settings.bot_velocity_limit, settings.bot_velocity_window_seconds,
+        settings.bot_velocity_limit,
+        settings.bot_velocity_window_seconds,
     )
     is_bot = looks_like_hosting_org(asn_org) or looks_like_bot_ua(user_agent) or high_velocity
 
@@ -196,8 +215,14 @@ async def gate_unlock(
                (token, file_id, expires_at, origin_ip, country_code, visitor_id,
                 user_agent, is_bot)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)""",
-        token, f["id"], _now() + timedelta(seconds=settings.delivery_token_ttl_seconds),
-        origin_ip, country_code, visitor_id, user_agent, is_bot,
+        token,
+        f["id"],
+        _now() + timedelta(seconds=settings.delivery_token_ttl_seconds),
+        origin_ip,
+        country_code,
+        visitor_id,
+        user_agent,
+        is_bot,
     )
 
     return Unlocked(

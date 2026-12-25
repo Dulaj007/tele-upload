@@ -6,6 +6,7 @@ recipients on the download gate are strangers by design throughout this app.
 Both are rate-limited per IP since nothing else stops someone from spamming
 either one.
 """
+
 from __future__ import annotations
 
 import re
@@ -64,6 +65,7 @@ async def rates(limit: int = 8) -> list[RateRow]:
 
 # --- contact -----------------------------------------------------------------
 
+
 class ContactIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: str = Field(min_length=3, max_length=254)
@@ -79,12 +81,15 @@ async def submit_contact(body: ContactIn, request: Request) -> dict:
     db = await pool()
     await db.execute(
         "INSERT INTO contact_messages (name, email, message) VALUES ($1, $2, $3)",
-        body.name.strip(), body.email.strip(), body.message.strip(),
+        body.name.strip(),
+        body.email.strip(),
+        body.message.strip(),
     )
     return {"ok": True}
 
 
 # --- file reports --------------------------------------------------------------
+
 
 class ReportIn(BaseModel):
     reason: str = Field(min_length=1, max_length=40)
@@ -96,14 +101,14 @@ async def report_file(slug: str, body: ReportIn, request: Request) -> dict:
     await rate_limit(f"rl:report:{request.client.host}", 5, 3600)
 
     db = await pool()
-    file_id = await db.fetchval(
-        "SELECT id FROM files WHERE slug = $1 AND deleted_at IS NULL", slug
-    )
+    file_id = await db.fetchval("SELECT id FROM files WHERE slug = $1 AND deleted_at IS NULL", slug)
     if file_id is None:
         raise HTTPException(404, "That file is not here. It may have been removed.")
 
     await db.execute(
         "INSERT INTO file_reports (file_id, reason, message) VALUES ($1, $2, $3)",
-        file_id, body.reason, body.message.strip() if body.message else None,
+        file_id,
+        body.reason,
+        body.message.strip() if body.message else None,
     )
     return {"ok": True}

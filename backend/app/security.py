@@ -35,6 +35,7 @@ SLUG_ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 # --- passwords ---------------------------------------------------------------
 
+
 def hash_password(raw: str) -> str:
     return _hasher.hash(raw)
 
@@ -48,6 +49,7 @@ def verify_password(raw: str, stored: str) -> bool:
 
 
 # --- identifiers -------------------------------------------------------------
+
 
 def new_slug(length: int = 10) -> str:
     """~60 bits. Enumeration is not a practical attack at this size."""
@@ -75,6 +77,7 @@ def hash_visitor(raw: str) -> str:
 
 # --- gate tokens -------------------------------------------------------------
 
+
 class GateError(Exception):
     """Raised for every failed gate check. The message is safe to show a user."""
 
@@ -88,9 +91,7 @@ class GatePayload:
 
 
 def _sign(raw: str) -> str:
-    return hmac.new(
-        settings.secret_key.encode(), raw.encode(), hashlib.sha256
-    ).hexdigest()[:32]
+    return hmac.new(settings.secret_key.encode(), raw.encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def issue_gate_token(slug: str, step: int) -> tuple[str, str]:
@@ -117,8 +118,10 @@ def parse_gate_token(token: str, expected_step: int) -> GatePayload:
     try:
         data = json.loads(base64.urlsafe_b64decode(raw))
         payload = GatePayload(
-            slug=data["slug"], step=int(data["step"]),
-            issued_at=int(data["ts"]), nonce=data["n"],
+            slug=data["slug"],
+            step=int(data["step"]),
+            issued_at=int(data["ts"]),
+            nonce=data["n"],
         )
     except Exception as exc:
         raise GateError("Malformed token.") from exc

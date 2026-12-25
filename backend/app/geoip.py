@@ -11,6 +11,7 @@ Missing or corrupt .mmdb files degrade to (None, None) rather than crashing —
 country pricing then falls back to the '*' rate and bot heuristics just skip
 the ASN signal. That keeps local dev usable without real GeoIP files.
 """
+
 from __future__ import annotations
 
 import asyncio

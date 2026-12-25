@@ -1,4 +1,5 @@
--- Tele Upload schema. Apply with: psql $DATABASE_URL -f schema.sql
+-- Tele Upload schema, as it was before there were migrations. Everything in here
+-- only creates what is missing. Later changes go into a new numbered file.
 
 CREATE TABLE IF NOT EXISTS users (
     id                  BIGSERIAL PRIMARY KEY,

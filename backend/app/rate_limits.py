@@ -10,6 +10,7 @@ Every router used to carry its own private copy of this exact logic against
 `redis()` -- that duplication made sense when it was three lines calling a
 client. Now that the mechanism is real SQL, it lives here once instead.
 """
+
 from __future__ import annotations
 
 from fastapi import HTTPException
@@ -31,7 +32,8 @@ async def hit_count(key: str, window_seconds: int) -> int:
                                  THEN now() + make_interval(secs => $2)
                                  ELSE rate_limits.expires_at END
            RETURNING count""",
-        key, window_seconds,
+        key,
+        window_seconds,
     )
     return row["count"]
 
