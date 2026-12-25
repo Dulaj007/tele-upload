@@ -24,9 +24,11 @@ from ..admin_bootstrap import MIN_ADMIN_PASSWORD, set_admin_password
 from ..client import client_key
 from ..config import settings
 from ..db import pool
+from ..earnings_engine import BALANCE
 from ..library import delete_file, restore_file
 from ..rate_limits import forgive, rate_limit
 from ..security import MAX_PASSWORD, hash_token, new_nonce, verify_password
+from .paging import Paging, contains
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -53,6 +55,17 @@ async def current_admin(sluice_admin_session: str | None = Cookie(None)) -> dict
     if row is None:
         raise HTTPException(401, "Your session expired. Sign in again.")
     return dict(row)
+
+
+async def note_down(conn, admin: dict, action: str, target: str, note: str | None = None) -> None:
+    """Keeps who changed what. In the same transaction as the change itself."""
+    await conn.execute(
+        "INSERT INTO admin_log (admin_id, action, target, note) VALUES ($1, $2, $3, $4)",
+        admin["id"],
+        action,
+        target,
+        note,
+    )
 
 
 # --- auth ----------------------------------------------------------------
@@ -168,132 +181,6 @@ async def overview(admin: dict = Depends(current_admin)) -> Overview:
     return Overview(**dict(row))
 
 
-# --- payout methods ------------------------------------------------------------
-
-
-class PayoutMethodTypeOut(BaseModel):
-    id: int
-    name: str
-    identifier_label: str
-    fee_flat_usd: Decimal
-    fee_percent: Decimal
-    min_payout_usd: Decimal
-    is_active: bool
-    created_at: str
-
-
-def _method_type_out(row) -> PayoutMethodTypeOut:
-    return PayoutMethodTypeOut(
-        id=row["id"],
-        name=row["name"],
-        identifier_label=row["identifier_label"],
-        fee_flat_usd=row["fee_flat_usd"],
-        fee_percent=row["fee_percent"],
-        min_payout_usd=row["min_payout_usd"],
-        is_active=row["is_active"],
-        created_at=row["created_at"].isoformat(),
-    )
-
-
-@router.get("/payout-methods", response_model=list[PayoutMethodTypeOut])
-async def list_payout_method_types(
-    admin: dict = Depends(current_admin),
-) -> list[PayoutMethodTypeOut]:
-    db = await pool()
-    rows = await db.fetch("SELECT * FROM payout_method_types ORDER BY is_active DESC, name")
-    return [_method_type_out(r) for r in rows]
-
-
-class PayoutMethodTypeIn(BaseModel):
-    name: str
-    identifier_label: str = "Account details"
-    fee_flat_usd: Decimal = Decimal(0)
-    fee_percent: Decimal = Decimal(0)
-    min_payout_usd: Decimal = settings.min_payout_usd
-    is_active: bool = True
-
-
-@router.post("/payout-methods", response_model=PayoutMethodTypeOut)
-async def create_payout_method_type(
-    body: PayoutMethodTypeIn, admin: dict = Depends(current_admin)
-) -> PayoutMethodTypeOut:
-    if body.fee_flat_usd >= body.min_payout_usd:
-        raise HTTPException(400, "The flat fee must be smaller than the minimum payout.")
-
-    db = await pool()
-    existing = await db.fetchval(
-        "SELECT id FROM payout_method_types WHERE lower(name) = lower($1)", body.name
-    )
-    if existing is not None:
-        raise HTTPException(409, "A payout method with that name already exists.")
-
-    row = await db.fetchrow(
-        """INSERT INTO payout_method_types
-               (name, identifier_label, fee_flat_usd, fee_percent, min_payout_usd, is_active)
-           VALUES ($1,$2,$3,$4,$5,$6) RETURNING *""",
-        body.name,
-        body.identifier_label,
-        body.fee_flat_usd,
-        body.fee_percent,
-        body.min_payout_usd,
-        body.is_active,
-    )
-    return _method_type_out(row)
-
-
-class PayoutMethodTypePatch(BaseModel):
-    name: str | None = None
-    identifier_label: str | None = None
-    fee_flat_usd: Decimal | None = None
-    fee_percent: Decimal | None = None
-    min_payout_usd: Decimal | None = None
-    is_active: bool | None = None
-
-
-@router.patch("/payout-methods/{method_type_id}", response_model=PayoutMethodTypeOut)
-async def update_payout_method_type(
-    method_type_id: int, body: PayoutMethodTypePatch, admin: dict = Depends(current_admin)
-) -> PayoutMethodTypeOut:
-    db = await pool()
-    current = await db.fetchrow("SELECT * FROM payout_method_types WHERE id = $1", method_type_id)
-    if current is None:
-        raise HTTPException(404, "No such payout method.")
-
-    new_fee_flat = body.fee_flat_usd if body.fee_flat_usd is not None else current["fee_flat_usd"]
-    new_min = body.min_payout_usd if body.min_payout_usd is not None else current["min_payout_usd"]
-    if new_fee_flat >= new_min:
-        raise HTTPException(400, "The flat fee must be smaller than the minimum payout.")
-
-    if body.name is not None and body.name.lower() != current["name"].lower():
-        existing = await db.fetchval(
-            "SELECT id FROM payout_method_types WHERE lower(name) = lower($1) AND id != $2",
-            body.name,
-            method_type_id,
-        )
-        if existing is not None:
-            raise HTTPException(409, "A payout method with that name already exists.")
-
-    row = await db.fetchrow(
-        """UPDATE payout_method_types SET
-               name = COALESCE($2, name),
-               identifier_label = COALESCE($3, identifier_label),
-               fee_flat_usd = COALESCE($4, fee_flat_usd),
-               fee_percent = COALESCE($5, fee_percent),
-               min_payout_usd = COALESCE($6, min_payout_usd),
-               is_active = COALESCE($7, is_active),
-               updated_at = now()
-           WHERE id = $1 RETURNING *""",
-        method_type_id,
-        body.name,
-        body.identifier_label,
-        body.fee_flat_usd,
-        body.fee_percent,
-        body.min_payout_usd,
-        body.is_active,
-    )
-    return _method_type_out(row)
-
-
 # --- users -------------------------------------------------------------------
 
 
@@ -315,11 +202,10 @@ class AdminUserList(BaseModel):
 
 @router.get("/users", response_model=AdminUserList)
 async def list_users(
-    limit: int = 50, offset: int = 0, q: str = "", admin: dict = Depends(current_admin)
+    page: Paging, q: str = "", admin: dict = Depends(current_admin)
 ) -> AdminUserList:
-    limit = max(1, min(limit, 200))
     db = await pool()
-    like = f"%{q}%"
+    like = contains(q)
     # Correlated subqueries, not joins: joining users -> files and
     # users -> download_events in the same query fans out and double-counts
     # the SUM the moment a user has more than one file.
@@ -334,8 +220,8 @@ async def list_users(
            LIMIT $3 OFFSET $4""",
         q,
         like,
-        limit,
-        offset,
+        page.limit,
+        page.offset,
     )
     total = await db.fetchval(
         "SELECT COUNT(*) FROM users WHERE ($1 = '' OR handle ILIKE $2 OR telegram_username ILIKE $2)",
@@ -407,16 +293,7 @@ async def user_detail(user_id: int, admin: dict = Depends(current_admin)) -> Adm
            FROM files WHERE owner_id = $1 ORDER BY created_at DESC""",
         user_id,
     )
-    earnings = await db.fetchrow(
-        """SELECT
-               COALESCE(SUM(amount_usd) FILTER (
-                   WHERE payable AND payout_id IS NULL AND available_at <= now()), 0) AS available_usd,
-               COALESCE(SUM(amount_usd) FILTER (
-                   WHERE payable AND payout_id IS NULL AND available_at > now()), 0) AS held_usd,
-               COALESCE(SUM(amount_usd) FILTER (WHERE payable), 0) AS lifetime_usd
-           FROM download_events WHERE owner_id = $1""",
-        user_id,
-    )
+    earnings = await db.fetchrow(BALANCE, user_id)
     countries = await db.fetch(
         """SELECT country_code, COUNT(*) AS downloads,
                   COALESCE(SUM(amount_usd) FILTER (WHERE payable), 0) AS amount_usd
@@ -470,18 +347,25 @@ async def suspend_user(user_id: int, admin: dict = Depends(current_admin)) -> di
         # keeps full API access for up to session_ttl_days regardless --
         # current_user only checks expires_at, never status.
         await conn.execute("DELETE FROM sessions WHERE user_id = $1", user_id)
+        await note_down(conn, admin, "user suspended", await _handle(conn, user_id))
     return {"ok": True}
 
 
 @router.post("/users/{user_id}/unsuspend")
 async def unsuspend_user(user_id: int, admin: dict = Depends(current_admin)) -> dict:
     db = await pool()
-    updated = await db.execute(
-        "UPDATE users SET status = 'active' WHERE id = $1 AND status = 'suspended'", user_id
-    )
-    if updated.endswith("0"):
-        raise HTTPException(404, "No such suspended user.")
+    async with db.acquire() as conn, conn.transaction():
+        updated = await conn.execute(
+            "UPDATE users SET status = 'active' WHERE id = $1 AND status = 'suspended'", user_id
+        )
+        if updated.endswith("0"):
+            raise HTTPException(404, "No such suspended user.")
+        await note_down(conn, admin, "user active again", await _handle(conn, user_id))
     return {"ok": True}
+
+
+async def _handle(conn, user_id: int) -> str:
+    return await conn.fetchval("SELECT handle FROM users WHERE id = $1", user_id)
 
 
 # --- files -------------------------------------------------------------------
@@ -506,11 +390,10 @@ class AdminFileList(BaseModel):
 
 @router.get("/files", response_model=AdminFileList)
 async def list_files(
-    limit: int = 50, offset: int = 0, q: str = "", admin: dict = Depends(current_admin)
+    page: Paging, q: str = "", admin: dict = Depends(current_admin)
 ) -> AdminFileList:
-    limit = max(1, min(limit, 200))
     db = await pool()
-    like = f"%{q}%"
+    like = contains(q)
     rows = await db.fetch(
         """SELECT f.id, f.slug, f.original_name, u.handle AS owner_handle, f.size_bytes,
                   f.download_count, f.deleted_at, f.created_at, f.channel_message_id
@@ -519,8 +402,8 @@ async def list_files(
            ORDER BY f.created_at DESC LIMIT $3 OFFSET $4""",
         q,
         like,
-        limit,
-        offset,
+        page.limit,
+        page.offset,
     )
     total = await db.fetchval(
         """SELECT COUNT(*) FROM files f JOIN users u ON u.id = f.owner_id
@@ -550,20 +433,23 @@ async def list_files(
 @router.post("/files/{slug}/delete")
 async def admin_delete_file(slug: str, admin: dict = Depends(current_admin)) -> dict:
     db = await pool()
-    file_id = await db.fetchval("SELECT id FROM files WHERE slug = $1", slug)
-    if file_id is None or not await delete_file(db, file_id):
-        raise HTTPException(404, "No such file.")
+    async with db.acquire() as conn, conn.transaction():
+        file = await conn.fetchrow("SELECT id, original_name FROM files WHERE slug = $1", slug)
+        if file is None or not await delete_file(conn, file["id"]):
+            raise HTTPException(404, "No such file.")
+        await note_down(conn, admin, "file deleted", slug, file["original_name"])
     return {"ok": True}
 
 
 @router.post("/files/{slug}/restore")
 async def admin_restore_file(slug: str, admin: dict = Depends(current_admin)) -> dict:
     db = await pool()
-    file_id = await db.fetchval("SELECT id FROM files WHERE slug = $1", slug)
-    if file_id is None:
+    file = await db.fetchrow("SELECT id, original_name FROM files WHERE slug = $1", slug)
+    if file is None:
         raise HTTPException(404, "No such file.")
-    if problem := await restore_file(db, file_id):
+    if problem := await restore_file(db, file["id"]):
         raise HTTPException(409, problem)
+    await note_down(db, admin, "file restored", slug, file["original_name"])
     return {"ok": True}
 
 
@@ -660,7 +546,7 @@ async def list_reports(
 
 
 class ResolveReport(BaseModel):
-    resolution: str | None = None
+    resolution: str | None = Field(default=None, max_length=500)
     delete_file: bool = False
 
 
@@ -682,4 +568,38 @@ async def resolve_report(
         )
         if body.delete_file:
             await delete_file(conn, report["file_id"])
+        action = "report resolved, file deleted" if body.delete_file else "report resolved"
+        await note_down(conn, admin, action, f"#{report_id}", body.resolution)
     return {"ok": True}
+
+
+# --- log -------------------------------------------------------------------------
+
+
+class LogRow(BaseModel):
+    id: int
+    admin: str | None
+    action: str
+    target: str
+    note: str | None
+    created_at: str
+
+
+class LogList(BaseModel):
+    total: int
+    rows: list[LogRow]
+
+
+@router.get("/log", response_model=LogList)
+async def log(page: Paging, admin: dict = Depends(current_admin)) -> LogList:
+    db = await pool()
+    rows = await db.fetch(
+        """SELECT l.*, a.username AS admin FROM admin_log l LEFT JOIN admins a ON a.id = l.admin_id
+           ORDER BY l.id DESC LIMIT $1 OFFSET $2""",
+        page.limit,
+        page.offset,
+    )
+    return LogList(
+        total=await db.fetchval("SELECT COUNT(*) FROM admin_log"),
+        rows=[LogRow(**{**r, "created_at": r["created_at"].isoformat()}) for r in rows],
+    )
