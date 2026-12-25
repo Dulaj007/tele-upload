@@ -27,9 +27,11 @@ class Settings(BaseSettings):
 
     # Negative ID, keep the -100 prefix, e.g. -1001234567890
     storage_channel_id: int = 0
-    # Public @name or numeric ID of the group users must join.
+    # Public @name or numeric ID of the group users must join. Empty: no group needed.
     required_group_id: str = ""
     required_group_url: str = ""
+    # Only for a Bot API server of your own, and for the tests.
+    telegram_api_url: str = ""
 
     site_url: str = "http://localhost:3000"
     # Signs the gate tokens. Whoever knows it can skip the gate, so there is no default.
@@ -44,6 +46,9 @@ class Settings(BaseSettings):
     delivery_token_ttl_seconds: int = 600
     delivered_message_ttl_seconds: int = 600
     upload_window_seconds: int = 600
+    # A deleted file can be brought back this long, then it leaves the channel as well.
+    deleted_file_grace_days: int = 7
+    ip_retention_days: int = 30
     session_ttl_days: int = 30
 
     # --- earnings ---
